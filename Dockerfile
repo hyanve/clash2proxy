@@ -1,6 +1,6 @@
 # Stage 1: Build React + Ant Design v6 Web UI
 FROM node:22-alpine AS web-builder
-ARG NPM_REGISTRY=https://registry.npmmirror.com
+ARG NPM_REGISTRY=https://registry.npmjs.org
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json* ./
 RUN --mount=type=cache,target=/root/.npm \
@@ -12,7 +12,7 @@ RUN npm run build
 
 # Stage 2: Build Go Single Binary (embedded Mihomo + embedded UI + pure-Go SQLite)
 FROM golang:alpine AS go-builder
-ARG GOPROXY=https://goproxy.cn,direct
+ARG GOPROXY=https://proxy.golang.org,direct
 ENV GOPROXY=${GOPROXY}
 ENV GOTOOLCHAIN=auto
 WORKDIR /src
