@@ -135,6 +135,7 @@ type SystemSettings struct {
 	BlockPrivateIPs         bool   `json:"block_private_ips"`
 	DefaultExcludeRegex     string `json:"default_exclude_regex"`
 	ProxyHost               string `json:"proxy_host"`
+	ProxyPort               string `json:"proxy_port"`
 }
 
 func DefaultSystemSettings() SystemSettings {

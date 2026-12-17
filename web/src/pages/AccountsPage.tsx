@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AutoComplete,
   Button,
   Card,
   Col,
@@ -63,7 +64,7 @@ export const AccountsPage: React.FC = () => {
   const [genHost, setGenHost] = useState(
     () => localStorage.getItem('c2p_proxy_host') || window.location.hostname || '127.0.0.1'
   );
-  const [genPort, setGenPort] = useState('10800');
+  const [genPort, setGenPort] = useState(() => localStorage.getItem('c2p_proxy_port') || '10800');
   const [genScheme, setGenScheme] = useState<'http' | 'socks5'>('http');
   const [genRegion, setGenRegion] = useState<string | undefined>(undefined);
   const [genMode, setGenMode] = useState<'rotating' | 'sticky'>('rotating');
@@ -88,12 +89,14 @@ export const AccountsPage: React.FC = () => {
       if (s?.proxy_host?.trim()) {
         setGenHost(s.proxy_host.trim());
       }
-      if (a?.length && !genAccountId) setGenAccountId(a[0].id);
-      if (l?.length) {
+      if (s?.proxy_port?.trim()) {
+        setGenPort(s.proxy_port.trim());
+      } else if (!localStorage.getItem('c2p_proxy_port') && l?.length) {
         const primary = l.find((x) => x.is_primary) || l[0];
         const parts = primary.listen_addr.split(':');
         if (parts.length >= 2) setGenPort(parts[parts.length - 1]);
       }
+      if (a?.length && !genAccountId) setGenAccountId(a[0].id);
     } finally {
       setLoading(false);
     }
@@ -288,14 +291,18 @@ export const AccountsPage: React.FC = () => {
           </Col>
           <Col xs={12} md={4}>
             <Text type="secondary" style={{ fontSize: 12, display: 'block' }}>{t('port')}</Text>
-            <Select
+            <AutoComplete
               style={{ width: '100%', marginTop: 4 }}
               value={genPort}
-              onChange={setGenPort}
+              onChange={(val) => {
+                setGenPort(val);
+                localStorage.setItem('c2p_proxy_port', val);
+              }}
               options={listeners.map((l) => {
                 const p = l.listen_addr.split(':').pop() || '10800';
                 return { label: `${l.listen_addr} (${l.name})`, value: p };
               })}
+              placeholder="10800"
             />
           </Col>
           <Col xs={12} md={4}>

@@ -176,4 +176,5 @@ export interface SystemSettings {
   block_private_ips: boolean;
   default_exclude_regex: string;
   proxy_host?: string;
+  proxy_port?: string;
 }

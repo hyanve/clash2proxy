@@ -149,9 +149,18 @@ export const SettingsPage: React.FC = () => {
               forceRender: true,
               children: (
                 <div style={{ maxWidth: 760, paddingTop: 8 }}>
-                  <Form.Item name="proxy_host" label={t('defaultProxyHost')}>
-                    <Input placeholder={t('defaultProxyHostPlaceholder')} />
-                  </Form.Item>
+                  <Row gutter={16}>
+                    <Col xs={24} md={14}>
+                      <Form.Item name="proxy_host" label={t('defaultProxyHost')}>
+                        <Input placeholder={t('defaultProxyHostPlaceholder')} />
+                      </Form.Item>
+                    </Col>
+                    <Col xs={24} md={10}>
+                      <Form.Item name="proxy_port" label={t('defaultProxyPort')}>
+                        <Input placeholder={t('defaultProxyPortPlaceholder')} />
+                      </Form.Item>
+                    </Col>
+                  </Row>
                   <Form.Item name="default_exclude_regex" label={t('defaultExcludeRegex')}>
                     <Input.TextArea rows={3} />
                   </Form.Item>
