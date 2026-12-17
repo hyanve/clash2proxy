@@ -71,24 +71,29 @@ flowchart LR
 
 ## 快速开始
 
-### 方式一：Docker Compose（推荐）
+### 方式一：Docker Compose（推荐，拉取 GHCR 预构建镜像）
+
+支持 `linux/amd64` 与 `linux/arm64`，低配服务器无需本地编译：
 
 ```bash
-# 1. 克隆仓库并准备环境变量（可选配置独立主密钥实现与数据库物理隔离）
+# 1. 下载 docker-compose.yml 与环境变量模板（或克隆仓库）
 cp .env.example .env
-# 可用 openssl rand -hex 32 生成 CLASH2PROXY_MASTER_KEY 和 CLASH2PROXY_JWT_SECRET 填入 .env
+# 可选：用 openssl rand -hex 32 生成 CLASH2PROXY_MASTER_KEY 和 CLASH2PROXY_JWT_SECRET 填入 .env
 
-# 2. 构建并后台启动（Dockerfile 已启用 BuildKit 精准层缓存）
-docker compose up -d --build
+# 2. 拉取最新镜像并后台启动
+docker compose pull && docker compose up -d
 ```
 
 启动后访问 `http://<宿主机IP>:9090` 完成首次初始化向导，默认混合代理端口为 `:10800`。
 
-### 方式二：源码编译单二进制
-
-需要 Go 1.25+ 与 Node.js 22+：
+### 方式二：本地自建镜像或源码编译单二进制
 
 ```bash
+# 本地构建 Docker 镜像并通过 docker-compose 启动
+docker build -t clash2proxy:latest .
+CLASH2PROXY_IMAGE=clash2proxy:latest docker compose up -d
+
+# 或直接编译单二进制（需要 Go 1.25+ 与 Node.js 22+）
 cd web && npm install && cd ..
 make build
 ./bin/clash2proxy
