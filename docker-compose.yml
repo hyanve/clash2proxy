@@ -1,12 +1,6 @@
 services:
   clash2proxy:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      args:
-        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
-        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org}
-    image: clash2proxy:latest
+    image: ${CLASH2PROXY_IMAGE:-ghcr.io/hyanve/clash2proxy:latest}
     container_name: clash2proxy
     restart: unless-stopped
     ports:
