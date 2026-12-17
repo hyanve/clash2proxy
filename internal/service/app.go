@@ -1,0 +1,369 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"net"
+	"strings"
+	"sync"
+	"time"
+
+	"clash2proxy/internal/core"
+	"clash2proxy/internal/model"
+	"clash2proxy/internal/proxy"
+	"clash2proxy/internal/repo"
+	"clash2proxy/internal/store"
+)
+
+type App struct {
+	Repo       repo.Repository
+	State      store.StateStore
+	Engine     *core.MihomoEngine
+	Prober     *core.Prober
+	Auth       *proxy.Authenticator
+	Guard      *proxy.TargetGuard
+	Dispatcher *proxy.Dispatcher
+	Listeners  *proxy.ListenerManager
+
+	stopCh   chan struct{}
+	stopOnce sync.Once
+	probeMu  sync.Mutex
+	probing  bool
+}
+
+func NewApp(r repo.Repository, st store.StateStore) *App {
+	eng := core.NewMihomoEngine()
+	auth := proxy.NewAuthenticator(st)
+	guard := proxy.NewTargetGuard()
+	disp := proxy.NewDispatcher(eng, st)
+	lm := proxy.NewListenerManager(auth, guard, disp, st)
+
+	app := &App{
+		Repo:       r,
+		State:      st,
+		Engine:     eng,
+		Auth:       auth,
+		Guard:      guard,
+		Dispatcher: disp,
+		Listeners:  lm,
+		stopCh:     make(chan struct{}),
+	}
+	app.Prober = core.NewProber(eng, r, st, func() {
+		_ = app.ReloadRuntime(context.Background())
+	})
+	return app
+}
+
+// Start loads all persisted state into memory, starts proxy listeners, and launches background workers.
+func (a *App) Start(ctx context.Context) error {
+	if err := a.ReloadAll(ctx); err != nil {
+		return err
+	}
+	go a.trafficFlushLoop()
+	go a.probeLoop()
+	go a.subscriptionSyncLoop()
+	return nil
+}
+
+// Stop flushes pending traffic counters and shuts down all proxy listeners and adapters.
+func (a *App) Stop() {
+	a.stopOnce.Do(func() {
+		close(a.stopCh)
+		a.FlushTraffic(context.Background())
+		a.Listeners.CloseAll()
+		a.Engine.Close()
+		_ = a.Repo.Close()
+	})
+}
+
+// ReloadRuntime refreshes in-memory nodes, pools, settings, auth, guard, and Mihomo adapters.
+func (a *App) ReloadRuntime(ctx context.Context) error {
+	settings, err := a.Repo.GetSettings(ctx)
+	if err != nil {
+		return err
+	}
+	subs, err := a.Repo.ListSubscriptions(ctx)
+	if err != nil {
+		return err
+	}
+	disabledSubs := make(map[int64]struct{})
+	for _, s := range subs {
+		if !s.Enabled {
+			disabledSubs[s.ID] = struct{}{}
+		}
+	}
+	nodes, err := a.Repo.ListNodes(ctx)
+	if err != nil {
+		return err
+	}
+	for i := range nodes {
+		if _, off := disabledSubs[nodes[i].SubscriptionID]; off {
+			nodes[i].Enabled = false
+		}
+	}
+	pools, err := a.Repo.ListNodePools(ctx)
+	if err != nil {
+		return err
+	}
+	accounts, err := a.Repo.ListProxyAccounts(ctx)
+	if err != nil {
+		return err
+	}
+	rules, err := a.Repo.ListBlacklistRules(ctx)
+	if err != nil {
+		return err
+	}
+
+	if err := a.Engine.SyncNodes(nodes); err != nil {
+		return err
+	}
+	a.Dispatcher.Reload(nodes, pools, settings)
+	a.Auth.Reload(accounts)
+	// Private/internal IP protection is always enforced via built-in rules + guard
+	a.Guard.Reload(rules, true)
+	return nil
+}
+
+// ReloadListeners reconciles active proxy listeners with DB config.
+func (a *App) ReloadListeners(ctx context.Context) error {
+	listeners, err := a.Repo.ListProxyListeners(ctx)
+	if err != nil {
+		return err
+	}
+	return a.Listeners.Reconcile(listeners)
+}
+
+func (a *App) ReloadAll(ctx context.Context) error {
+	if err := a.ReloadRuntime(ctx); err != nil {
+		return err
+	}
+	return a.ReloadListeners(ctx)
+}
+
+// SyncSubscriptionContent parses raw subscription/YAML/URI content, performs incremental Diff in DB,
+// updates runtime adapters, and triggers an async connectivity probe for the synced nodes.
+func (a *App) SyncSubscriptionContent(ctx context.Context, sub *model.Subscription, raw []byte, meta *core.SubscriptionMeta) (int, error) {
+	settings, _ := a.Repo.GetSettings(ctx)
+	excludeRe := sub.ExcludeRegex
+	if excludeRe == "" {
+		excludeRe = settings.DefaultExcludeRegex
+	}
+
+	parsed, err := core.ParseNodes(raw, sub.IncludeRegex, excludeRe)
+	if err != nil {
+		sub.LastError = err.Error()
+		_ = a.Repo.UpdateSubscription(ctx, sub)
+		return 0, err
+	}
+
+	keepFPs := make([]string, 0, len(parsed))
+	for _, p := range parsed {
+		node := core.ConvertParsedToModel(sub.ID, p)
+		if err := a.Repo.UpsertNode(ctx, node); err != nil {
+			continue
+		}
+		keepFPs = append(keepFPs, p.Fingerprint)
+	}
+
+	_, _ = a.Repo.DeleteNodesNotInFingerprints(ctx, sub.ID, keepFPs)
+
+	now := time.Now().UTC()
+	sub.LastSyncAt = &now
+	sub.NodeCount = len(keepFPs)
+	sub.LastError = ""
+	if meta != nil {
+		if meta.TotalBytes > 0 {
+			sub.UploadBytes = meta.UploadBytes
+			sub.DownloadBytes = meta.DownloadBytes
+			sub.TotalBytes = meta.TotalBytes
+		}
+		if meta.ExpireAt != nil {
+			sub.ExpireAt = meta.ExpireAt
+		}
+	}
+	if err := a.Repo.UpdateSubscription(ctx, sub); err != nil {
+		return len(keepFPs), err
+	}
+
+	_ = a.ReloadRuntime(ctx)
+
+	// Trigger immediate async probe for this subscription's nodes
+	go func(subID int64) {
+		pCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		nodes, err := a.Repo.ListNodesBySubscription(pCtx, subID)
+		if err != nil || len(nodes) == 0 {
+			return
+		}
+		s, _ := a.Repo.GetSettings(pCtx)
+		a.Prober.ProbeNodes(pCtx, nodes, s)
+	}(sub.ID)
+
+	return len(keepFPs), nil
+}
+
+// SyncSubscriptionByID fetches a URL subscription and syncs its nodes.
+// Optional overrideMode ("direct" | "pool" | "custom") and overrideProxyURL override the subscription's saved proxy setting.
+func (a *App) SyncSubscriptionByID(ctx context.Context, id int64, overrideMode, overrideProxyURL string) (int, error) {
+	sub, err := a.Repo.GetSubscription(ctx, id)
+	if err != nil {
+		return 0, err
+	}
+	if sub == nil {
+		return 0, fmt.Errorf("subscription %d not found", id)
+	}
+	if sub.SourceType != "url" || sub.URL == "" {
+		return sub.NodeCount, fmt.Errorf("subscription %q is not a URL subscription", sub.Name)
+	}
+
+	mode := strings.ToLower(strings.TrimSpace(overrideMode))
+	if mode == "" {
+		mode = strings.ToLower(strings.TrimSpace(sub.ProxyMode))
+	}
+	proxyURL := strings.TrimSpace(overrideProxyURL)
+	if proxyURL == "" {
+		proxyURL = strings.TrimSpace(sub.ProxyURL)
+	}
+
+	opts := core.FetchOptions{Timeout: 30 * time.Second}
+	switch mode {
+	case "pool":
+		opts.CustomDialContext = func(dCtx context.Context, network, addr string) (net.Conn, error) {
+			h, port, err := core.SplitHostPortUint16(addr)
+			if err != nil {
+				return nil, err
+			}
+			conn, _, _, err := a.Dispatcher.DialWithRetry(dCtx, proxy.DispatchRequest{
+				TargetHost: h,
+				TargetPort: port,
+			})
+			return conn, err
+		}
+	case "custom":
+		opts.ProxyURL = proxyURL
+	}
+
+	raw, meta, err := core.FetchSubscriptionWithOptions(ctx, sub.URL, opts)
+	if err != nil {
+		sub.LastError = err.Error()
+		_ = a.Repo.UpdateSubscription(ctx, sub)
+		return 0, err
+	}
+	return a.SyncSubscriptionContent(ctx, sub, raw, &meta)
+}
+
+// TriggerProbeAll runs an asynchronous probe across all enabled nodes if not already running.
+func (a *App) TriggerProbeAll() bool {
+	a.probeMu.Lock()
+	if a.probing {
+		a.probeMu.Unlock()
+		return false
+	}
+	a.probing = true
+	a.probeMu.Unlock()
+
+	go func() {
+		defer func() {
+			a.probeMu.Lock()
+			a.probing = false
+			a.probeMu.Unlock()
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		nodes, err := a.Repo.ListNodes(ctx)
+		if err != nil || len(nodes) == 0 {
+			return
+		}
+		settings, _ := a.Repo.GetSettings(ctx)
+		a.Prober.ProbeNodes(ctx, nodes, settings)
+	}()
+	return true
+}
+
+func (a *App) FlushTraffic(ctx context.Context) {
+	acctDeltas := a.State.DrainAccountTraffic()
+	for id, delta := range acctDeltas {
+		if delta > 0 {
+			_ = a.Repo.AddAccountTraffic(ctx, id, delta)
+		}
+	}
+	nodeDeltas := a.State.DrainNodeTraffic()
+	for id, d := range nodeDeltas {
+		if d.TxBytes > 0 || d.RxBytes > 0 {
+			_ = a.Repo.AddNodeTraffic(ctx, id, d.TxBytes, d.RxBytes)
+		}
+	}
+	if len(acctDeltas) > 0 {
+		if accounts, err := a.Repo.ListProxyAccounts(ctx); err == nil {
+			a.Auth.Reload(accounts)
+		}
+	}
+}
+
+func (a *App) trafficFlushLoop() {
+	ticker := time.NewTicker(8 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-a.stopCh:
+			return
+		case <-ticker.C:
+			a.FlushTraffic(context.Background())
+		}
+	}
+}
+
+func (a *App) probeLoop() {
+	// Initial probe shortly after startup
+	select {
+	case <-a.stopCh:
+		return
+	case <-time.After(5 * time.Second):
+		a.TriggerProbeAll()
+	}
+
+	for {
+		settings, _ := a.Repo.GetSettings(context.Background())
+		interval := time.Duration(settings.ProbeIntervalSec) * time.Second
+		if interval < 30*time.Second {
+			interval = 5 * time.Minute
+		}
+		select {
+		case <-a.stopCh:
+			return
+		case <-time.After(interval):
+			a.TriggerProbeAll()
+		}
+	}
+}
+
+func (a *App) subscriptionSyncLoop() {
+	ticker := time.NewTicker(5 * time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-a.stopCh:
+			return
+		case <-ticker.C:
+			ctx := context.Background()
+			subs, err := a.Repo.ListSubscriptions(ctx)
+			if err != nil {
+				continue
+			}
+			now := time.Now()
+			for i := range subs {
+				sub := subs[i]
+				if !sub.Enabled || sub.SourceType != "url" || sub.AutoUpdateMinutes <= 0 {
+					continue
+				}
+				due := sub.LastSyncAt == nil || now.Sub(*sub.LastSyncAt) >= time.Duration(sub.AutoUpdateMinutes)*time.Minute
+				if due {
+					if _, err := a.SyncSubscriptionByID(ctx, sub.ID, "", ""); err != nil {
+						log.Printf("[sub] auto-sync failed for %q: %v", sub.Name, err)
+					}
+				}
+			}
+		}
+	}
+}

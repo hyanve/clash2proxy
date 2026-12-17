@@ -1,0 +1,39 @@
+# Build outputs
+bin/
+dist/
+*.exe
+*.out
+*.test
+coverage.*
+
+# Runtime data, SQLite & secrets
+data/
+*.db
+*.db-shm
+*.db-wal
+.master.key
+.jwt.key
+.env
+.env.*
+!.env.example
+
+# Frontend (React + Vite + TypeScript)
+web/node_modules/
+web/dist/*
+!web/dist/.gitkeep
+web/*.tsbuildinfo
+web/.vite/
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# Logs
+*.log
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
