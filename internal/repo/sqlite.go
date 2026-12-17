@@ -116,6 +116,9 @@ func (r *SQLiteRepo) migrate() error {
 			subscription_ids TEXT NOT NULL DEFAULT '[]',
 			regions TEXT NOT NULL DEFAULT '[]',
 			node_ids TEXT NOT NULL DEFAULT '[]',
+			target_probe_url TEXT NOT NULL DEFAULT '',
+			target_probe_ua TEXT NOT NULL DEFAULT '',
+			exclude_cf_blocked INTEGER NOT NULL DEFAULT 1,
 			created_at DATETIME NOT NULL,
 			updated_at DATETIME NOT NULL
 		);`,
@@ -167,6 +170,9 @@ func (r *SQLiteRepo) migrate() error {
 	_, _ = r.db.Exec(`ALTER TABLE subscriptions ADD COLUMN proxy_mode TEXT NOT NULL DEFAULT 'direct'`)
 	_, _ = r.db.Exec(`ALTER TABLE subscriptions ADD COLUMN proxy_url TEXT NOT NULL DEFAULT ''`)
 	_, _ = r.db.Exec(`ALTER TABLE blacklist_rules ADD COLUMN built_in INTEGER NOT NULL DEFAULT 0`)
+	_, _ = r.db.Exec(`ALTER TABLE node_pools ADD COLUMN target_probe_url TEXT NOT NULL DEFAULT ''`)
+	_, _ = r.db.Exec(`ALTER TABLE node_pools ADD COLUMN target_probe_ua TEXT NOT NULL DEFAULT ''`)
+	_, _ = r.db.Exec(`ALTER TABLE node_pools ADD COLUMN exclude_cf_blocked INTEGER NOT NULL DEFAULT 1`)
 
 	// Seed immutable built-in private/SSRF CIDR rules if missing
 	builtIns := []struct {
@@ -564,7 +570,7 @@ func (r *SQLiteRepo) DeleteNodesNotInFingerprints(ctx context.Context, subID int
 // --- Node Pools ---
 
 func (r *SQLiteRepo) ListNodePools(ctx context.Context) ([]model.NodePool, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT id, name, description, subscription_ids, regions, node_ids, created_at, updated_at FROM node_pools ORDER BY id ASC`)
+	rows, err := r.db.QueryContext(ctx, `SELECT id, name, description, subscription_ids, regions, node_ids, target_probe_url, target_probe_ua, exclude_cf_blocked, created_at, updated_at FROM node_pools ORDER BY id ASC`)
 	if err != nil {
 		return nil, err
 	}
@@ -573,9 +579,11 @@ func (r *SQLiteRepo) ListNodePools(ctx context.Context) ([]model.NodePool, error
 	for rows.Next() {
 		var p model.NodePool
 		var subJSON, regJSON, nodeJSON string
-		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &subJSON, &regJSON, &nodeJSON, &p.CreatedAt, &p.UpdatedAt); err != nil {
+		var excCF int
+		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &subJSON, &regJSON, &nodeJSON, &p.TargetProbeURL, &p.TargetProbeUA, &excCF, &p.CreatedAt, &p.UpdatedAt); err != nil {
 			return nil, err
 		}
+		p.ExcludeCFBlocked = excCF == 1
 		_ = json.Unmarshal([]byte(subJSON), &p.SubscriptionIDs)
 		_ = json.Unmarshal([]byte(regJSON), &p.Regions)
 		_ = json.Unmarshal([]byte(nodeJSON), &p.NodeIDs)
@@ -587,14 +595,16 @@ func (r *SQLiteRepo) ListNodePools(ctx context.Context) ([]model.NodePool, error
 func (r *SQLiteRepo) GetNodePool(ctx context.Context, id int64) (*model.NodePool, error) {
 	var p model.NodePool
 	var subJSON, regJSON, nodeJSON string
-	err := r.db.QueryRowContext(ctx, `SELECT id, name, description, subscription_ids, regions, node_ids, created_at, updated_at FROM node_pools WHERE id = ?`, id).
-		Scan(&p.ID, &p.Name, &p.Description, &subJSON, &regJSON, &nodeJSON, &p.CreatedAt, &p.UpdatedAt)
+	var excCF int
+	err := r.db.QueryRowContext(ctx, `SELECT id, name, description, subscription_ids, regions, node_ids, target_probe_url, target_probe_ua, exclude_cf_blocked, created_at, updated_at FROM node_pools WHERE id = ?`, id).
+		Scan(&p.ID, &p.Name, &p.Description, &subJSON, &regJSON, &nodeJSON, &p.TargetProbeURL, &p.TargetProbeUA, &excCF, &p.CreatedAt, &p.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	p.ExcludeCFBlocked = excCF == 1
 	_ = json.Unmarshal([]byte(subJSON), &p.SubscriptionIDs)
 	_ = json.Unmarshal([]byte(regJSON), &p.Regions)
 	_ = json.Unmarshal([]byte(nodeJSON), &p.NodeIDs)
@@ -609,8 +619,9 @@ func (r *SQLiteRepo) CreateNodePool(ctx context.Context, pool *model.NodePool) e
 	regJSON, _ := json.Marshal(nonNilStrings(pool.Regions))
 	nodeJSON, _ := json.Marshal(nonNilInt64s(pool.NodeIDs))
 	res, err := r.db.ExecContext(ctx,
-		`INSERT INTO node_pools (name, description, subscription_ids, regions, node_ids, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		pool.Name, pool.Description, string(subJSON), string(regJSON), string(nodeJSON), now, now)
+		`INSERT INTO node_pools (name, description, subscription_ids, regions, node_ids, target_probe_url, target_probe_ua, exclude_cf_blocked, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		pool.Name, pool.Description, string(subJSON), string(regJSON), string(nodeJSON),
+		strings.TrimSpace(pool.TargetProbeURL), strings.TrimSpace(pool.TargetProbeUA), boolToInt(pool.ExcludeCFBlocked), now, now)
 	if err != nil {
 		return err
 	}
@@ -624,8 +635,9 @@ func (r *SQLiteRepo) UpdateNodePool(ctx context.Context, pool *model.NodePool) e
 	regJSON, _ := json.Marshal(nonNilStrings(pool.Regions))
 	nodeJSON, _ := json.Marshal(nonNilInt64s(pool.NodeIDs))
 	_, err := r.db.ExecContext(ctx,
-		`UPDATE node_pools SET name=?, description=?, subscription_ids=?, regions=?, node_ids=?, updated_at=? WHERE id=?`,
-		pool.Name, pool.Description, string(subJSON), string(regJSON), string(nodeJSON), pool.UpdatedAt, pool.ID)
+		`UPDATE node_pools SET name=?, description=?, subscription_ids=?, regions=?, node_ids=?, target_probe_url=?, target_probe_ua=?, exclude_cf_blocked=?, updated_at=? WHERE id=?`,
+		pool.Name, pool.Description, string(subJSON), string(regJSON), string(nodeJSON),
+		strings.TrimSpace(pool.TargetProbeURL), strings.TrimSpace(pool.TargetProbeUA), boolToInt(pool.ExcludeCFBlocked), pool.UpdatedAt, pool.ID)
 	return err
 }
 

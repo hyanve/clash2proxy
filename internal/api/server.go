@@ -106,6 +106,7 @@ func (s *Server) registerRoutes() {
 	s.handleAuth("POST /api/v1/pools", s.handleCreatePool)
 	s.handleAuth("PUT /api/v1/pools/{id}", s.handleUpdatePool)
 	s.handleAuth("DELETE /api/v1/pools/{id}", s.handleDeletePool)
+	s.handleAuth("POST /api/v1/pools/{id}/probe", s.handleProbePool)
 
 	s.handleAuth("GET /api/v1/accounts", s.handleListAccounts)
 	s.handleAuth("POST /api/v1/accounts", s.handleCreateAccount)

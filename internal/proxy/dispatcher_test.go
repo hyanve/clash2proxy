@@ -86,4 +86,23 @@ func TestDispatcherExitIPDedupStickyAndRetry(t *testing.T) {
 	if s3.ID == s1.ID || retries < 1 {
 		t.Fatalf("expected failover to a different US node with retries>=1, got node=%d retries=%d", s3.ID, retries)
 	}
+
+	// 5. Pool-level CF-shield exclusion: block nodes 1 & 2 in pool 10 -> pool 10 must only pick node 3
+	pools := []model.NodePool{
+		{ID: 10, Name: "CF Clean US", Regions: []string{"US"}, TargetProbeURL: "https://target.example.com", ExcludeCFBlocked: true},
+	}
+	md.failIDs = map[int64]bool{}
+	d.Reload(nodes, pools, settings)
+	st.SetPoolBlockedNodes(10, map[int64]string{1: "cf-mitigated", 2: "cf-mitigated"})
+
+	for i := 0; i < 4; i++ {
+		c, picked, _, err := d.DialWithRetry(context.Background(), DispatchRequest{AccountID: 1, PoolID: 10, Region: "US", TargetHost: "target.example.com", TargetPort: 443})
+		if err != nil {
+			t.Fatalf("pool 10 dial %d: %v", i, err)
+		}
+		c.Close()
+		if picked.ID != 3 {
+			t.Fatalf("expected pool 10 to only pick unblocked node 3, got %d", picked.ID)
+		}
+	}
 }

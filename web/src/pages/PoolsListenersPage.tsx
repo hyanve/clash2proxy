@@ -13,7 +13,7 @@ import {
   Tag,
   message,
 } from 'antd';
-import { DeleteOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, PlusOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
 import { api } from '../api';
 import { NodePool, ProxyListener, ProxyNode, Subscription } from '../types';
 import { useApp } from '../context/AppContext';
@@ -31,6 +31,7 @@ export const PoolsListenersPage: React.FC = () => {
   const [poolModal, setPoolModal] = useState(false);
   const [editingPool, setEditingPool] = useState<NodePool | null>(null);
   const [poolForm] = Form.useForm();
+  const [probingPoolId, setProbingPoolId] = useState<number | null>(null);
 
   const [lnModal, setLnModal] = useState(false);
   const [editingLn, setEditingLn] = useState<ProxyListener | null>(null);
@@ -75,6 +76,9 @@ export const PoolsListenersPage: React.FC = () => {
       subscription_ids: v.subscription_ids || [],
       regions: v.regions || [],
       node_ids: [],
+      target_probe_url: v.target_probe_url || '',
+      target_probe_ua: v.target_probe_ua || '',
+      exclude_cf_blocked: v.exclude_cf_blocked ?? true,
     };
     if (editingPool) {
       await api.put(`/api/v1/pools/${editingPool.id}`, payload);
@@ -86,6 +90,24 @@ export const PoolsListenersPage: React.FC = () => {
     setEditingPool(null);
     poolForm.resetFields();
     load();
+  };
+
+  const handleProbePool = async (poolId: number) => {
+    setProbingPoolId(poolId);
+    try {
+      const res = await api.post<{ total: number; passed: number; excluded: number }>(`/api/v1/pools/${poolId}/probe`);
+      message.success(
+        t('poolProbeResult')
+          .replace('{passed}', String(res.passed))
+          .replace('{total}', String(res.total))
+          .replace('{excluded}', String(res.excluded))
+      );
+      load();
+    } catch (err: any) {
+      message.error(err.message);
+    } finally {
+      setProbingPoolId(null);
+    }
   };
 
   const saveListener = async () => {
@@ -203,6 +225,7 @@ export const PoolsListenersPage: React.FC = () => {
             onClick={() => {
               setEditingPool(null);
               poolForm.resetFields();
+              poolForm.setFieldsValue({ exclude_cf_blocked: true });
               setPoolModal(true);
             }}
           >
@@ -234,15 +257,44 @@ export const PoolsListenersPage: React.FC = () => {
                 regs?.length ? regs.map((r) => <RegionTag key={r} code={r} />) : t('all'),
             },
             {
+              title: t('poolTargetProbe'),
+              render: (_, r) =>
+                r.target_probe_url ? (
+                  <Space size={4} wrap>
+                    <Tag color="cyan">{r.target_probe_url}</Tag>
+                    {(r.blocked_node_count || 0) > 0 && (
+                      <Tag color="volcano">
+                        {t('poolExcludedCount').replace('{count}', String(r.blocked_node_count))}
+                      </Tag>
+                    )}
+                  </Space>
+                ) : (
+                  '-'
+                ),
+            },
+            {
               title: t('actions'),
               render: (_, r) => (
                 <Space size="small">
+                  {r.target_probe_url && (
+                    <Button
+                      size="small"
+                      icon={<SafetyCertificateOutlined />}
+                      loading={probingPoolId === r.id}
+                      onClick={() => handleProbePool(r.id)}
+                    >
+                      {t('poolProbeNow')}
+                    </Button>
+                  )}
                   <Button
                     size="small"
                     icon={<EditOutlined />}
                     onClick={() => {
                       setEditingPool(r);
-                      poolForm.setFieldsValue(r);
+                      poolForm.setFieldsValue({
+                        ...r,
+                        exclude_cf_blocked: r.exclude_cf_blocked ?? true,
+                      });
                       setPoolModal(true);
                     }}
                   />
@@ -291,6 +343,15 @@ export const PoolsListenersPage: React.FC = () => {
               options={regionOptions}
               placeholder={t('selectRegion')}
             />
+          </Form.Item>
+          <Form.Item name="target_probe_url" label={t('poolTargetProbeURL')}>
+            <Input placeholder={t('poolTargetProbeURLPlaceholder')} />
+          </Form.Item>
+          <Form.Item name="target_probe_ua" label={t('poolTargetProbeUA')}>
+            <Input placeholder="Mozilla/5.0 ..." />
+          </Form.Item>
+          <Form.Item name="exclude_cf_blocked" label={t('poolExcludeCF')} valuePropName="checked">
+            <Switch />
           </Form.Item>
         </Form>
       </Modal>

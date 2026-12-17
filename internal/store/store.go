@@ -60,4 +60,10 @@ type StateStore interface {
 	// Hourly traffic & request statistics (rolling 24h)
 	RecordHourlyTraffic(txBytes, rxBytes int64)
 	GetHourlyTraffic(hours int) []HourlyTrafficPoint
+
+	// Per-pool target-URL / CF-shield exclusion tracking
+	SetPoolBlockedNodes(poolID int64, blocked map[int64]string)
+	IsNodeBlockedInPool(poolID, nodeID int64) bool
+	GetPoolBlockedCount(poolID int64) int
+	ClearPoolBlockedNodes(poolID int64)
 }

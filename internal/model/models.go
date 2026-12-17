@@ -70,14 +70,17 @@ func (n *Node) EffectiveRegion() string {
 }
 
 type NodePool struct {
-	ID              int64     `json:"id"`
-	Name            string    `json:"name"`
-	Description     string    `json:"description"`
-	SubscriptionIDs []int64   `json:"subscription_ids"`
-	Regions         []string  `json:"regions"`
-	NodeIDs         []int64   `json:"node_ids"`
-	CreatedAt       time.Time `json:"created_at"`
-	UpdatedAt       time.Time `json:"updated_at"`
+	ID               int64     `json:"id"`
+	Name             string    `json:"name"`
+	Description      string    `json:"description"`
+	SubscriptionIDs  []int64   `json:"subscription_ids"`
+	Regions          []string  `json:"regions"`
+	NodeIDs          []int64   `json:"node_ids"`
+	TargetProbeURL   string    `json:"target_probe_url"`
+	TargetProbeUA    string    `json:"target_probe_ua"`
+	ExcludeCFBlocked bool      `json:"exclude_cf_blocked"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
 }
 
 type ProxyAccount struct {

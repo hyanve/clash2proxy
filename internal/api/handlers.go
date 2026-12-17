@@ -603,7 +603,18 @@ func (s *Server) handleListPools(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, pools)
+	type poolView struct {
+		model.NodePool
+		BlockedNodeCount int `json:"blocked_node_count"`
+	}
+	out := make([]poolView, 0, len(pools))
+	for _, p := range pools {
+		out = append(out, poolView{
+			NodePool:         p,
+			BlockedNodeCount: s.app.State.GetPoolBlockedCount(p.ID),
+		})
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) handleCreatePool(w http.ResponseWriter, r *http.Request) {
@@ -617,6 +628,13 @@ func (s *Server) handleCreatePool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.app.ReloadRuntime(r.Context())
+	if strings.TrimSpace(p.TargetProbeURL) != "" {
+		go func(id int64) {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			_, _, _ = s.app.ProbePoolTarget(ctx, id)
+		}(p.ID)
+	}
 	writeJSON(w, http.StatusOK, p)
 }
 
@@ -637,6 +655,15 @@ func (s *Server) handleUpdatePool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.app.ReloadRuntime(r.Context())
+	if strings.TrimSpace(p.TargetProbeURL) != "" {
+		go func(pid int64) {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			_, _, _ = s.app.ProbePoolTarget(ctx, pid)
+		}(p.ID)
+	} else {
+		s.app.State.ClearPoolBlockedNodes(p.ID)
+	}
 	writeJSON(w, http.StatusOK, p)
 }
 
@@ -650,8 +677,27 @@ func (s *Server) handleDeletePool(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
+	s.app.State.ClearPoolBlockedNodes(id)
 	_ = s.app.ReloadRuntime(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleProbePool(w http.ResponseWriter, r *http.Request) {
+	id, err := parsePathID(r)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid id"})
+		return
+	}
+	total, excluded, err := s.app.ProbePoolTarget(r.Context(), id)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"total":    total,
+		"excluded": excluded,
+		"passed":   total - excluded,
+	})
 }
 
 // --- Proxy Accounts ---

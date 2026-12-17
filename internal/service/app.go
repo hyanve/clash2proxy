@@ -277,8 +277,91 @@ func (a *App) TriggerProbeAll() bool {
 		}
 		settings, _ := a.Repo.GetSettings(ctx)
 		a.Prober.ProbeNodes(ctx, nodes, settings)
+		a.ProbeAllPoolTargets(ctx)
 	}()
 	return true
+}
+
+// ProbePoolTarget probes all enabled/alive nodes belonging to a specific pool against its TargetProbeURL
+// and automatically excludes unreachable or Cloudflare-shielded nodes from that pool.
+func (a *App) ProbePoolTarget(ctx context.Context, poolID int64) (total int, excluded int, err error) {
+	pool, err := a.Repo.GetNodePool(ctx, poolID)
+	if err != nil || pool == nil {
+		return 0, 0, fmt.Errorf("pool %d not found", poolID)
+	}
+	if strings.TrimSpace(pool.TargetProbeURL) == "" {
+		a.State.ClearPoolBlockedNodes(pool.ID)
+		return 0, 0, nil
+	}
+	nodes, err := a.Repo.ListNodes(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+
+	subSet := make(map[int64]struct{}, len(pool.SubscriptionIDs))
+	for _, id := range pool.SubscriptionIDs {
+		subSet[id] = struct{}{}
+	}
+	regSet := make(map[string]struct{}, len(pool.Regions))
+	for _, r := range pool.Regions {
+		regSet[core.NormalizeRegion(r)] = struct{}{}
+	}
+	nodeSet := make(map[int64]struct{}, len(pool.NodeIDs))
+	for _, id := range pool.NodeIDs {
+		nodeSet[id] = struct{}{}
+	}
+
+	var targets []model.Node
+	for _, n := range nodes {
+		if !n.Enabled || !n.Alive {
+			continue
+		}
+		if len(nodeSet) > 0 {
+			if _, ok := nodeSet[n.ID]; !ok {
+				continue
+			}
+		}
+		if len(subSet) > 0 {
+			if _, ok := subSet[n.SubscriptionID]; !ok {
+				continue
+			}
+		}
+		if len(regSet) > 0 {
+			if _, ok := regSet[n.EffectiveRegion()]; !ok {
+				continue
+			}
+		}
+		targets = append(targets, n)
+	}
+
+	settings, _ := a.Repo.GetSettings(ctx)
+	results := a.Prober.TestNodesURL(ctx, targets, pool.TargetProbeURL, pool.TargetProbeUA, settings.ProbeConcurrency, 12*time.Second)
+
+	blocked := make(map[int64]string)
+	for _, r := range results {
+		if !r.Reachable {
+			blocked[r.NodeID] = r.Error
+		} else if pool.ExcludeCFBlocked && r.CFBlocked {
+			blocked[r.NodeID] = r.CFReason
+		}
+	}
+	a.State.SetPoolBlockedNodes(pool.ID, blocked)
+	return len(results), len(blocked), nil
+}
+
+// ProbeAllPoolTargets runs target-site CF probes for all node pools configured with TargetProbeURL.
+func (a *App) ProbeAllPoolTargets(ctx context.Context) {
+	pools, err := a.Repo.ListNodePools(ctx)
+	if err != nil {
+		return
+	}
+	for _, p := range pools {
+		if strings.TrimSpace(p.TargetProbeURL) == "" {
+			a.State.ClearPoolBlockedNodes(p.ID)
+			continue
+		}
+		_, _, _ = a.ProbePoolTarget(ctx, p.ID)
+	}
 }
 
 func (a *App) FlushTraffic(ctx context.Context) {

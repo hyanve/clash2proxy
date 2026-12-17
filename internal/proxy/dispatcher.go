@@ -136,6 +136,9 @@ func (d *Dispatcher) filterCandidates(poolID int64, region string, excluded map[
 					continue
 				}
 			}
+			if pool.TargetProbeURL != "" && d.state != nil && d.state.IsNodeBlockedInPool(poolID, n.ID) {
+				continue
+			}
 		}
 
 		// Strict region match (never cross-region fallback!)

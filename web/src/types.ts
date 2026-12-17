@@ -101,6 +101,10 @@ export interface NodePool {
   subscription_ids: number[];
   regions: string[];
   node_ids: number[];
+  target_probe_url?: string;
+  target_probe_ua?: string;
+  exclude_cf_blocked?: boolean;
+  blocked_node_count?: number;
 }
 
 export interface ProxyAccount {

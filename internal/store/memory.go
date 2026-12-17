@@ -38,6 +38,9 @@ type MemoryStore struct {
 
 	hourlyMu sync.RWMutex
 	hourly   map[int64]*HourlyTrafficPoint // key: unix timestamp truncated to hour
+
+	poolBlockMu sync.RWMutex
+	poolBlocked map[int64]map[int64]string // poolID -> nodeID -> reason
 }
 
 func NewMemoryStore(logCapacity int) *MemoryStore {
@@ -53,6 +56,7 @@ func NewMemoryStore(logCapacity int) *MemoryStore {
 		logs:        make([]model.AccessLog, logCapacity),
 		logCap:      logCapacity,
 		hourly:      make(map[int64]*HourlyTrafficPoint),
+		poolBlocked: make(map[int64]map[int64]string),
 	}
 }
 
@@ -320,4 +324,37 @@ func (m *MemoryStore) GetHourlyTraffic(hours int) []HourlyTrafficPoint {
 	}
 	m.hourlyMu.RUnlock()
 	return out
+}
+
+func (m *MemoryStore) SetPoolBlockedNodes(poolID int64, blocked map[int64]string) {
+	cp := make(map[int64]string, len(blocked))
+	for k, v := range blocked {
+		cp[k] = v
+	}
+	m.poolBlockMu.Lock()
+	m.poolBlocked[poolID] = cp
+	m.poolBlockMu.Unlock()
+}
+
+func (m *MemoryStore) IsNodeBlockedInPool(poolID, nodeID int64) bool {
+	m.poolBlockMu.RLock()
+	defer m.poolBlockMu.RUnlock()
+	bm, ok := m.poolBlocked[poolID]
+	if !ok {
+		return false
+	}
+	_, blocked := bm[nodeID]
+	return blocked
+}
+
+func (m *MemoryStore) GetPoolBlockedCount(poolID int64) int {
+	m.poolBlockMu.RLock()
+	defer m.poolBlockMu.RUnlock()
+	return len(m.poolBlocked[poolID])
+}
+
+func (m *MemoryStore) ClearPoolBlockedNodes(poolID int64) {
+	m.poolBlockMu.Lock()
+	delete(m.poolBlocked, poolID)
+	m.poolBlockMu.Unlock()
 }
