@@ -1,0 +1,267 @@
+/* Floating capsule navigation shell styles */
+
+.c2p-shell {
+  min-height: 100vh;
+  display: flex;
+  gap: 14px;
+  padding: 14px 18px 22px 14px;
+  box-sizing: border-box;
+}
+
+.c2p-rail,
+.c2p-rail *,
+.c2p-topbar,
+.c2p-topbar * {
+  box-sizing: border-box;
+}
+
+.c2p-rail {
+  position: sticky;
+  top: 14px;
+  height: calc(100vh - 28px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex-shrink: 0;
+  transition: width 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+  z-index: 25;
+}
+
+.c2p-rail.is-compact {
+  width: 52px;
+}
+
+.c2p-rail.is-expanded {
+  width: 192px;
+  align-items: stretch;
+}
+
+.c2p-capsule {
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(15, 23, 42, 0.07);
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.045);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.c2p-shell.is-dark .c2p-capsule {
+  background: rgba(22, 26, 35, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+
+.c2p-logo-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 48px;
+  border-radius: 14px;
+  cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+  user-select: none;
+}
+
+.c2p-rail.is-compact .c2p-logo-btn {
+  width: 48px;
+  padding: 0;
+}
+
+.c2p-rail.is-expanded .c2p-logo-btn {
+  width: 100%;
+  justify-content: flex-start;
+  padding: 0 12px;
+  border-radius: 9999px;
+}
+
+.c2p-logo-btn:hover {
+  transform: translateY(-1px);
+}
+
+.c2p-nav-pill {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+}
+
+.c2p-rail.is-compact .c2p-nav-pill {
+  border-radius: 9999px;
+  align-items: center;
+}
+
+.c2p-rail.is-expanded .c2p-nav-pill {
+  border-radius: 22px;
+  align-items: stretch;
+}
+
+.c2p-bottom-pill {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+}
+
+.c2p-rail.is-compact .c2p-bottom-pill {
+  border-radius: 9999px;
+  align-items: center;
+}
+
+.c2p-rail.is-expanded .c2p-bottom-pill {
+  border-radius: 22px;
+  flex-direction: row;
+  justify-content: space-around;
+}
+
+.c2p-rail-item {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  font-size: 16px;
+  color: #64748b;
+  transition: background-color 0.15s ease, color 0.15s ease;
+  padding: 0;
+  outline: none;
+}
+
+.c2p-shell.is-dark .c2p-rail-item {
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.c2p-rail.is-compact .c2p-rail-item {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+}
+
+.c2p-rail.is-expanded .c2p-rail-item {
+  width: 100%;
+  height: 38px;
+  border-radius: 9999px;
+  justify-content: flex-start;
+  padding: 0 12px;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.c2p-rail.is-expanded .c2p-bottom-pill .c2p-rail-item {
+  width: 38px;
+  justify-content: center;
+  padding: 0;
+}
+
+.c2p-rail-item:hover {
+  background: rgba(15, 23, 42, 0.055);
+  color: #0f172a;
+}
+
+.c2p-shell.is-dark .c2p-rail-item:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #f8fafc;
+}
+
+.c2p-rail-item.is-active {
+  background: rgba(22, 119, 255, 0.11);
+  color: #1677ff;
+}
+
+.c2p-shell.is-dark .c2p-rail-item.is-active {
+  background: rgba(56, 189, 248, 0.16);
+  color: #38bdf8;
+}
+
+.c2p-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.c2p-topbar {
+  position: sticky;
+  top: 14px;
+  z-index: 20;
+  height: 48px;
+  border-radius: 9999px;
+  padding: 0 8px 0 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.c2p-inner-pill {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 9999px;
+  padding: 3px;
+  background: rgba(15, 23, 42, 0.045);
+  border: 1px solid rgba(15, 23, 42, 0.05);
+}
+
+.c2p-shell.is-dark .c2p-inner-pill {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.c2p-seg-btn {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  border-radius: 9999px;
+  height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #64748b;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.c2p-shell.is-dark .c2p-seg-btn {
+  color: rgba(255, 255, 255, 0.58);
+}
+
+.c2p-seg-btn.is-active {
+  background: #ffffff;
+  color: #1677ff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+}
+
+.c2p-shell.is-dark .c2p-seg-btn.is-active {
+  background: rgba(56, 189, 248, 0.18);
+  color: #38bdf8;
+  box-shadow: none;
+}
+
+.c2p-user-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 3px 12px 3px 4px;
+  border-radius: 9999px;
+  cursor: pointer;
+  background: rgba(15, 23, 42, 0.045);
+  border: 1px solid rgba(15, 23, 42, 0.05);
+  transition: background-color 0.15s ease;
+  user-select: none;
+}
+
+.c2p-shell.is-dark .c2p-user-pill {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.c2p-user-pill:hover {
+  background: rgba(15, 23, 42, 0.08);
+}
+
+.c2p-shell.is-dark .c2p-user-pill:hover {
+  background: rgba(255, 255, 255, 0.11);
+}

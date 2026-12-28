@@ -71,7 +71,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   useEffect(() => {
-    document.body.style.backgroundColor = themeMode === 'dark' ? '#0f1115' : '#f5f7fa';
+    document.body.style.margin = '0';
+    document.body.style.backgroundColor = themeMode === 'dark' ? '#0d1017' : '#f4f6f9';
   }, [themeMode]);
 
   return (
