@@ -2,6 +2,7 @@
   <img src="web/public/logo.png" alt="clash2proxy logo" width="84" height="84" style="border-radius: 18px;" />
   <h1>clash2proxy</h1>
   <p><strong>将 Clash 订阅转化为面向爬虫与程序化调用的高性能动态代理池网关</strong></p>
+  <p><strong>中文</strong> · <a href="README_EN.md">English</a></p>
   <p>
     <img src="https://img.shields.io/badge/Go-1.25+-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go" />
     <img src="https://img.shields.io/badge/Core-Mihomo%20(Clash.Meta)-1677ff?style=flat-square" alt="Mihomo" />
@@ -33,7 +34,7 @@ flowchart LR
 
 ## 界面预览
 
-### 总览大盘（24h 分时流量与地区分布）
+### 总览大盘（流量雷达、实时速率、内核监控与 24h 分时流量）
 ![Dashboard](docs/screenshots/dashboard.png)
 
 ### 节点列表（多条件筛选、批量页面测试与 Cloudflare 盾检测）
@@ -65,7 +66,10 @@ flowchart LR
   - 订阅 URL、自定义拉取代理、节点原始配置 JSON、代理账号密码、TLS 证书私钥全部采用 **AES-256-GCM** 字段级加密落盘，主密钥独立存放于环境变量或 `0600` 密钥文件，数据库被拖库也无法还原明文。
   - 预置 9 条不可删除的内网/环回/云元数据 CIDR 网段防 SSRF，支持自定义域名后缀/通配符/IP CIDR 黑名单与批量导入。
   - 代理账号随机生成高强度用户名与密码，支持来源 IP 白名单强校验、总流量限额与最大并发连接控制。
-- **现代化 Web 管理面板（React 19 + Ant Design v6）**：支持**中英双语切换**、**明暗主题切换**、全球 ISO 国家/地区国旗映射、实时请求流水与面向未来的 `Repository`（SQLite -> PostgreSQL）/ `StateStore`（内存 -> Redis）可插拔抽象。
+- **流量雷达与实时运行监控**：
+  - 内置零外部依赖的离线像素风 **流量雷达**，支持 **3D 地球 / 2D 地图** 自由切换，实时呈现请求从本机起点经出口节点流向目标国家的轨迹，并提供目标国家 Top 排行、请求路由与活跃连接列表；支持可选本地 `GeoLite2-Country.mmdb` 离线查询。
+  - 秒级采样展示**实时上/下行速率**与 **60 秒速率趋势图**、**内核堆内存占用**（InUse / Alloc / Sys / GC）、协程数、已加载 Mihomo 适配器数及运行时长，极低 CPU 与内存占用。
+- **现代化悬浮胶囊 Web 管理面板（React 19 + Ant Design v6）**：采用悬浮胶囊侧栏（支持紧凑图标栏/展开侧栏切换）与悬浮顶栏，支持**中英双语切换**、**明暗主题切换**、全球 ISO 国家/地区国旗映射、实时请求流水与面向未来的 `Repository`（SQLite -> PostgreSQL）/ `StateStore`（内存 -> Redis）可插拔抽象。
 
 ---
 
