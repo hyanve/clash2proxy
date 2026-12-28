@@ -96,7 +96,7 @@ func TestSetupLockAndAPIFlow(t *testing.T) {
 		t.Fatalf("create account failed: %d %s", rec.Code, rec.Body.String())
 	}
 
-	// 6. Check dashboard
+	// 6. Check dashboard & realtime dashboard + origin override
 	req = httptest.NewRequest(http.MethodGet, "/api/v1/dashboard", nil)
 	req.Header.Set("Authorization", "Bearer "+tokResp.Token)
 	rec = httptest.NewRecorder()
@@ -108,6 +108,41 @@ func TestSetupLockAndAPIFlow(t *testing.T) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &dash)
 	if dash["total_nodes"].(float64) != 1 || dash["total_accounts"].(float64) != 1 {
 		t.Fatalf("unexpected dashboard stats: %+v", dash)
+	}
+
+	// Update origin region to SG and inspect realtime endpoint
+	req = httptest.NewRequest(http.MethodPut, "/api/v1/dashboard/origin", bytes.NewBufferString(`{"origin_region":"sg"}`))
+	req.Header.Set("Authorization", "Bearer "+tokResp.Token)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("set origin failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/dashboard/realtime", nil)
+	req.Header.Set("Authorization", "Bearer "+tokResp.Token)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("dashboard realtime failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var rtResp struct {
+		Runtime struct {
+			MemAllocBytes uint64 `json:"mem_alloc_bytes"`
+			Goroutines    int    `json:"goroutines"`
+		} `json:"runtime"`
+		SpeedHistory []any `json:"speed_history"`
+		TrafficMap   struct {
+			Origin struct {
+				Region string `json:"region"`
+			} `json:"origin"`
+		} `json:"traffic_map"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &rtResp); err != nil {
+		t.Fatalf("decode realtime response: %v", err)
+	}
+	if rtResp.Runtime.MemAllocBytes == 0 || rtResp.Runtime.Goroutines <= 0 || len(rtResp.SpeedHistory) == 0 || rtResp.TrafficMap.Origin.Region != "SG" {
+		t.Fatalf("unexpected realtime response: %+v", rtResp)
 	}
 
 	// 7. Login brute-force rate limit (10 failed attempts -> 429)

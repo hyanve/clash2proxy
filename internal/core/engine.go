@@ -81,6 +81,14 @@ func (e *MihomoEngine) GetProxy(nodeID int64) (C.Proxy, bool) {
 	return p, ok
 }
 
+// AdapterCount returns the number of currently loaded Mihomo outbound adapters.
+func (e *MihomoEngine) AdapterCount() int {
+	e.mu.RLock()
+	n := len(e.proxies)
+	e.mu.RUnlock()
+	return n
+}
+
 // DialNode establishes a TCP connection to host:port via the specified node's Mihomo adapter.
 func (e *MihomoEngine) DialNode(ctx context.Context, nodeID int64, host string, port uint16) (net.Conn, error) {
 	p, ok := e.GetProxy(nodeID)

@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"clash2proxy/internal/core"
 	"clash2proxy/internal/model"
 	"clash2proxy/internal/store"
 )
@@ -26,6 +27,7 @@ type ListenerManager struct {
 	guard      *TargetGuard
 	dispatcher *Dispatcher
 	state      store.StateStore
+	geo        *core.GeoResolver
 
 	mu      sync.Mutex
 	servers map[int64]*runningListener
@@ -44,6 +46,10 @@ func NewListenerManager(auth *Authenticator, guard *TargetGuard, dispatcher *Dis
 		state:      state,
 		servers:    make(map[int64]*runningListener),
 	}
+}
+
+func (m *ListenerManager) SetGeoResolver(geo *core.GeoResolver) {
+	m.geo = geo
 }
 
 // Reconcile starts, restarts, or stops listeners to match the desired DB configurations.
@@ -352,13 +358,42 @@ func (m *ListenerManager) handleSOCKS5(conn net.Conn, br *bufio.Reader, cfg mode
 	_, _ = conn.Write([]byte{0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
 	_ = conn.SetReadDeadline(time.Time{})
 
-	tx, rx := relayBiDir(conn, br, upstream)
+	targetRegion := m.lookupTargetRegion(host)
+	m.state.IncLiveRequest()
+	connID := m.state.RegisterActiveConn(store.ActiveConnInfo{
+		Protocol:     "socks5",
+		AccountName:  acc.Username,
+		ClientIP:     clientIP,
+		Target:       target,
+		TargetHost:   strings.ToLower(host),
+		TargetRegion: targetRegion,
+		NodeID:       node.ID,
+		NodeName:     node.Name,
+		ExitRegion:   node.EffectiveRegion(),
+		ExitIP:       node.ExitIP,
+		StartedAt:    start,
+	})
+	defer m.state.UnregisterActiveConn(connID)
+
+	tx, rx := relayBiDir(conn, br, upstream,
+		func(n int64) {
+			m.state.AddLiveTraffic(n, 0)
+			m.state.UpdateActiveConnBytes(connID, n, 0)
+		},
+		func(n int64) {
+			m.state.AddLiveTraffic(0, n)
+			m.state.UpdateActiveConnBytes(connID, 0, n)
+		},
+	)
 	m.state.AddAccountTraffic(acc.ID, tx+rx)
 	m.state.AddNodeTraffic(node.ID, tx, rx)
 	m.state.RecordHourlyTraffic(tx, rx)
 
+	if latestReg := m.lookupTargetRegion(host); latestReg != "OTHER" {
+		targetRegion = latestReg
+	}
 	m.recordLog(model.AccessLog{
-		ClientIP: clientIP, AccountName: acc.Username, Protocol: "socks5", Target: target,
+		ClientIP: clientIP, AccountName: acc.Username, Protocol: "socks5", Target: target, TargetRegion: targetRegion,
 		ReqRegion: region, SessionID: creds.SessionID,
 		NodeID: node.ID, NodeName: node.Name, NodeRegion: node.EffectiveRegion(), ExitIP: node.ExitIP,
 		Retries: retries, DurationMs: time.Since(start).Milliseconds(),
@@ -456,10 +491,36 @@ func (m *ListenerManager) handleHTTP(conn net.Conn, br *bufio.Reader, cfg model.
 	defer upstream.Close()
 	_ = conn.SetReadDeadline(time.Time{})
 
+	targetRegion := m.lookupTargetRegion(host)
+	m.state.IncLiveRequest()
+	connID := m.state.RegisterActiveConn(store.ActiveConnInfo{
+		Protocol:     proto,
+		AccountName:  acc.Username,
+		ClientIP:     clientIP,
+		Target:       target,
+		TargetHost:   strings.ToLower(host),
+		TargetRegion: targetRegion,
+		NodeID:       node.ID,
+		NodeName:     node.Name,
+		ExitRegion:   node.EffectiveRegion(),
+		ExitIP:       node.ExitIP,
+		StartedAt:    start,
+	})
+	defer m.state.UnregisterActiveConn(connID)
+
+	onTx := func(n int64) {
+		m.state.AddLiveTraffic(n, 0)
+		m.state.UpdateActiveConnBytes(connID, n, 0)
+	}
+	onRx := func(n int64) {
+		m.state.AddLiveTraffic(0, n)
+		m.state.UpdateActiveConnBytes(connID, 0, n)
+	}
+
 	var tx, rx int64
 	if req.Method == http.MethodConnect {
 		_, _ = io.WriteString(conn, "HTTP/1.1 200 Connection Established\r\n\r\n")
-		tx, rx = relayBiDir(conn, br, upstream)
+		tx, rx = relayBiDir(conn, br, upstream, onTx, onRx)
 	} else {
 		// Clean hop-by-hop proxy headers and forward plain HTTP request
 		req.Header.Del("Proxy-Authorization")
@@ -469,19 +530,29 @@ func (m *ListenerManager) handleHTTP(conn net.Conn, br *bufio.Reader, cfg model.
 			writeHTTPError(conn, http.StatusBadGateway, err.Error(), false)
 			return
 		}
-		tx, rx = relayBiDir(conn, br, upstream)
+		tx, rx = relayBiDir(conn, br, upstream, onTx, onRx)
 	}
 
 	m.state.AddAccountTraffic(acc.ID, tx+rx)
 	m.state.AddNodeTraffic(node.ID, tx, rx)
 	m.state.RecordHourlyTraffic(tx, rx)
+	if latestReg := m.lookupTargetRegion(host); latestReg != "OTHER" {
+		targetRegion = latestReg
+	}
 	m.recordLog(model.AccessLog{
-		ClientIP: clientIP, AccountName: acc.Username, Protocol: proto, Target: target,
+		ClientIP: clientIP, AccountName: acc.Username, Protocol: proto, Target: target, TargetRegion: targetRegion,
 		ReqRegion: region, SessionID: creds.SessionID,
 		NodeID: node.ID, NodeName: node.Name, NodeRegion: node.EffectiveRegion(), ExitIP: node.ExitIP,
 		Retries: retries, DurationMs: time.Since(start).Milliseconds(),
 		TxBytes: tx, RxBytes: rx, Status: "ok",
 	})
+}
+
+func (m *ListenerManager) lookupTargetRegion(host string) string {
+	if m.geo == nil {
+		return "OTHER"
+	}
+	return m.geo.LookupTarget(host)
 }
 
 func (m *ListenerManager) recordLog(entry model.AccessLog) {
@@ -543,19 +614,43 @@ func writeHTTPError(conn net.Conn, status int, msg string, authChallenge bool) {
 	_, _ = io.WriteString(conn, b.String())
 }
 
-func relayBiDir(client net.Conn, clientReader io.Reader, upstream net.Conn) (tx int64, rx int64) {
+var relayBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, 32*1024)
+		return &b
+	},
+}
+
+type byteCounterReader struct {
+	r       io.Reader
+	onBytes func(int64)
+}
+
+func (b *byteCounterReader) Read(p []byte) (int, error) {
+	n, err := b.r.Read(p)
+	if n > 0 && b.onBytes != nil {
+		b.onBytes(int64(n))
+	}
+	return n, err
+}
+
+func relayBiDir(client net.Conn, clientReader io.Reader, upstream net.Conn, onTx, onRx func(int64)) (tx int64, rx int64) {
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		tx, _ = io.Copy(upstream, clientReader)
+		bufPtr := relayBufPool.Get().(*[]byte)
+		defer relayBufPool.Put(bufPtr)
+		tx, _ = io.CopyBuffer(upstream, &byteCounterReader{r: clientReader, onBytes: onTx}, *bufPtr)
 		if tc, ok := upstream.(*net.TCPConn); ok {
 			_ = tc.CloseWrite()
 		}
 	}()
 	go func() {
 		defer wg.Done()
-		rx, _ = io.Copy(client, upstream)
+		bufPtr := relayBufPool.Get().(*[]byte)
+		defer relayBufPool.Put(bufPtr)
+		rx, _ = io.CopyBuffer(client, &byteCounterReader{r: upstream, onBytes: onRx}, *bufPtr)
 		if tc, ok := client.(*net.TCPConn); ok {
 			_ = tc.CloseWrite()
 		}

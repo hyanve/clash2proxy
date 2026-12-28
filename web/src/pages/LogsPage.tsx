@@ -6,6 +6,7 @@ import { AccessLog } from '../types';
 import { useApp } from '../context/AppContext';
 import { formatBytes } from '../utils/format';
 import { RegionTag } from '../components/RegionTag';
+import { regionCodeToFlag } from '../utils/regions';
 
 function formatTime24(iso: string): string {
   const d = new Date(iso);
@@ -108,7 +109,19 @@ export const LogsPage: React.FC = () => {
             width: 80,
             render: (v: string) => <Tag>{v.toUpperCase()}</Tag>,
           },
-          { title: t('colTarget'), dataIndex: 'target', ellipsis: true },
+          {
+            title: t('colTarget'),
+            dataIndex: 'target',
+            ellipsis: true,
+            render: (v: string, r) =>
+              r.target_region && r.target_region !== 'OTHER' ? (
+                <span>
+                  {regionCodeToFlag(r.target_region)} {v}
+                </span>
+              ) : (
+                v
+              ),
+          },
           {
             title: t('colRegion'),
             width: 145,

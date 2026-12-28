@@ -19,9 +19,74 @@ type HourlyTrafficPoint struct {
 	Requests   int64  `json:"requests"`
 }
 
+type SpeedPoint struct {
+	Timestamp   int64  `json:"ts"`
+	Time        string `json:"time"`
+	TxBps       int64  `json:"tx_bps"`
+	RxBps       int64  `json:"rx_bps"`
+	ActiveConns int64  `json:"active_conns"`
+	Requests    int64  `json:"requests"`
+}
+
+type RealtimeTrafficSnapshot struct {
+	TxRateBps      int64        `json:"tx_rate_bps"`
+	RxRateBps      int64        `json:"rx_rate_bps"`
+	PeakTxRateBps  int64        `json:"peak_tx_rate_bps"`
+	PeakRxRateBps  int64        `json:"peak_rx_rate_bps"`
+	RequestsPerMin int64        `json:"requests_per_min"`
+	History        []SpeedPoint `json:"history"`
+}
+
+type ActiveConnInfo struct {
+	ID           int64     `json:"id"`
+	Protocol     string    `json:"protocol"`
+	AccountName  string    `json:"account_name"`
+	ClientIP     string    `json:"client_ip"`
+	Target       string    `json:"target"`
+	TargetHost   string    `json:"target_host"`
+	TargetRegion string    `json:"target_region"`
+	NodeID       int64     `json:"node_id"`
+	NodeName     string    `json:"node_name"`
+	ExitRegion   string    `json:"exit_region"`
+	ExitIP       string    `json:"exit_ip"`
+	StartedAt    time.Time `json:"started_at"`
+	DurationMs   int64     `json:"duration_ms"`
+	TxBytes      int64     `json:"tx_bytes"`
+	RxBytes      int64     `json:"rx_bytes"`
+}
+
+type FlowRoute struct {
+	OriginRegion  string   `json:"origin_region"`
+	ExitRegion    string   `json:"exit_region"`
+	TargetRegion  string   `json:"target_region"`
+	ActiveConns   int      `json:"active_conns"`
+	Requests      int64    `json:"requests"`
+	TxBytes       int64    `json:"tx_bytes"`
+	RxBytes       int64    `json:"rx_bytes"`
+	LastSeenMs    int64    `json:"last_seen_ms"`
+	SampleTargets []string `json:"sample_targets"`
+	SampleNodes   []string `json:"sample_nodes"`
+}
+
+type CountryFlowStat struct {
+	Region      string `json:"region"`
+	ActiveConns int    `json:"active_conns"`
+	Requests    int64  `json:"requests"`
+	TxBytes     int64  `json:"tx_bytes"`
+	RxBytes     int64  `json:"rx_bytes"`
+}
+
+type TrafficMapFlows struct {
+	Flows               []FlowRoute       `json:"flows"`
+	TopExits            []CountryFlowStat `json:"top_exits"`
+	TopTargets          []CountryFlowStat `json:"top_targets"`
+	ActiveList          []ActiveConnInfo  `json:"active_list"`
+	TotalWindowRequests int64             `json:"total_window_requests"`
+}
+
 type StickyBinding struct {
-	NodeID    int64
-	ExpireAt  time.Time
+	NodeID   int64
+	ExpireAt time.Time
 }
 
 // StateStore abstracts high-frequency runtime state so the default in-memory implementation
@@ -45,6 +110,19 @@ type StateStore interface {
 
 	AddNodeTraffic(nodeID int64, txBytes, rxBytes int64)
 	DrainNodeTraffic() map[int64]TrafficDelta
+
+	// Live real-time byte rate & request sampling (lock-free hot path)
+	AddLiveTraffic(txDelta, rxDelta int64)
+	IncLiveRequest()
+	SampleRealtime()
+	GetRealtimeTraffic() RealtimeTrafficSnapshot
+
+	// Live active connections & 3-hop traffic map aggregation
+	RegisterActiveConn(info ActiveConnInfo) int64
+	UpdateActiveConnBytes(connID, txDelta, rxDelta int64)
+	UnregisterActiveConn(connID int64)
+	BackfillTargetRegion(host, region string)
+	GetTrafficMapSnapshot(originRegion string, window time.Duration) TrafficMapFlows
 
 	// Circuit breaker / cooldown state
 	RecordNodeFailure(nodeID int64, threshold int, cooldown time.Duration) (tripped bool, fails int)

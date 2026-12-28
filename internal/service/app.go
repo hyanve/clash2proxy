@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -16,37 +17,61 @@ import (
 	"clash2proxy/internal/store"
 )
 
+type RuntimeMetrics struct {
+	MemAllocBytes  uint64 `json:"mem_alloc_bytes"`
+	MemInuseBytes  uint64 `json:"mem_inuse_bytes"`
+	MemSysBytes    uint64 `json:"mem_sys_bytes"`
+	NumGC          uint32 `json:"num_gc"`
+	Goroutines     int    `json:"goroutines"`
+	UptimeSec      int64  `json:"uptime_sec"`
+	LoadedAdapters int    `json:"loaded_adapters"`
+}
+
 type App struct {
 	Repo       repo.Repository
 	State      store.StateStore
 	Engine     *core.MihomoEngine
+	Geo        *core.GeoResolver
 	Prober     *core.Prober
 	Auth       *proxy.Authenticator
 	Guard      *proxy.TargetGuard
 	Dispatcher *proxy.Dispatcher
 	Listeners  *proxy.ListenerManager
 
-	stopCh   chan struct{}
-	stopOnce sync.Once
-	probeMu  sync.Mutex
-	probing  bool
+	startTime time.Time
+	stopCh    chan struct{}
+	stopOnce  sync.Once
+	probeMu   sync.Mutex
+	probing   bool
+
+	memMu      sync.RWMutex
+	cachedMem  RuntimeMetrics
+	memSampled time.Time
 }
 
 func NewApp(r repo.Repository, st store.StateStore) *App {
 	eng := core.NewMihomoEngine()
+	geo := core.NewGeoResolver("", func(host, region string) {
+		if st != nil {
+			st.BackfillTargetRegion(host, region)
+		}
+	})
 	auth := proxy.NewAuthenticator(st)
 	guard := proxy.NewTargetGuard()
 	disp := proxy.NewDispatcher(eng, st)
 	lm := proxy.NewListenerManager(auth, guard, disp, st)
+	lm.SetGeoResolver(geo)
 
 	app := &App{
 		Repo:       r,
 		State:      st,
 		Engine:     eng,
+		Geo:        geo,
 		Auth:       auth,
 		Guard:      guard,
 		Dispatcher: disp,
 		Listeners:  lm,
+		startTime:  time.Now(),
 		stopCh:     make(chan struct{}),
 	}
 	app.Prober = core.NewProber(eng, r, st, func() {
@@ -60,6 +85,9 @@ func (a *App) Start(ctx context.Context) error {
 	if err := a.ReloadAll(ctx); err != nil {
 		return err
 	}
+	a.Geo.DetectOriginAsync()
+	a.refreshMemStats()
+	go a.realtimeLoop()
 	go a.trafficFlushLoop()
 	go a.probeLoop()
 	go a.subscriptionSyncLoop()
@@ -73,8 +101,67 @@ func (a *App) Stop() {
 		a.FlushTraffic(context.Background())
 		a.Listeners.CloseAll()
 		a.Engine.Close()
+		if a.Geo != nil {
+			a.Geo.Close()
+		}
 		_ = a.Repo.Close()
 	})
+}
+
+func (a *App) refreshMemStats() {
+	var ms runtime.MemStats
+	runtime.ReadMemStats(&ms)
+	a.memMu.Lock()
+	a.cachedMem = RuntimeMetrics{
+		MemAllocBytes: ms.Alloc,
+		MemInuseBytes: ms.HeapInuse,
+		MemSysBytes:   ms.Sys,
+		NumGC:         ms.NumGC,
+	}
+	a.memSampled = time.Now()
+	a.memMu.Unlock()
+}
+
+// RuntimeSnapshot returns cached core memory & live Go/Mihomo runtime metrics without triggering
+// repeated ReadMemStats pauses on every API call.
+func (a *App) RuntimeSnapshot() RuntimeMetrics {
+	a.memMu.RLock()
+	needSample := a.memSampled.IsZero() || time.Since(a.memSampled) > 3*time.Second
+	m := a.cachedMem
+	a.memMu.RUnlock()
+
+	if needSample {
+		a.refreshMemStats()
+		a.memMu.RLock()
+		m = a.cachedMem
+		a.memMu.RUnlock()
+	}
+	m.Goroutines = runtime.NumGoroutine()
+	m.UptimeSec = int64(time.Since(a.startTime).Seconds())
+	if a.Engine != nil {
+		m.LoadedAdapters = a.Engine.AdapterCount()
+	}
+	return m
+}
+
+func (a *App) realtimeLoop() {
+	ticker := time.NewTicker(1 * time.Second)
+	defer ticker.Stop()
+	ticks := 0
+	for {
+		select {
+		case <-a.stopCh:
+			return
+		case <-ticker.C:
+			if a.State != nil {
+				a.State.SampleRealtime()
+			}
+			ticks++
+			if ticks%2 == 0 {
+				a.refreshMemStats()
+			}
+		}
+	}
 }
 
 // ReloadRuntime refreshes in-memory nodes, pools, settings, auth, guard, and Mihomo adapters.
@@ -120,6 +207,9 @@ func (a *App) ReloadRuntime(ctx context.Context) error {
 	}
 	a.Dispatcher.Reload(nodes, pools, settings)
 	a.Auth.Reload(accounts)
+	if a.Geo != nil {
+		a.Geo.SetManualOrigin(settings.OriginRegion)
+	}
 	// Private/internal IP protection is always enforced via built-in rules + guard
 	a.Guard.Reload(rules, true)
 	return nil

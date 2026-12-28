@@ -226,6 +226,91 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) handleDashboardRealtime(w http.ResponseWriter, r *http.Request) {
+	windowSec := 600
+	if q := r.URL.Query().Get("window_sec"); q != "" {
+		if v, err := strconv.Atoi(q); err == nil && v >= 60 && v <= 3600 {
+			windowSec = v
+		}
+	}
+
+	rtTraffic := s.app.State.GetRealtimeTraffic()
+	rtMetrics := s.app.RuntimeSnapshot()
+
+	origin := core.OriginInfo{Region: "CN"}
+	if s.app.Geo != nil {
+		origin = s.app.Geo.GetOrigin()
+	}
+
+	flowSnap := s.app.State.GetTrafficMapSnapshot(origin.Region, time.Duration(windowSec)*time.Second)
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"runtime": map[string]any{
+			"mem_alloc_bytes":        rtMetrics.MemAllocBytes,
+			"mem_inuse_bytes":        rtMetrics.MemInuseBytes,
+			"mem_sys_bytes":          rtMetrics.MemSysBytes,
+			"num_gc":                 rtMetrics.NumGC,
+			"goroutines":             rtMetrics.Goroutines,
+			"uptime_sec":             rtMetrics.UptimeSec,
+			"loaded_adapters":        rtMetrics.LoadedAdapters,
+			"active_connections":     s.app.State.ActiveConnections(),
+			"active_sticky_sessions": s.app.State.ActiveStickyCount(),
+			"tx_rate_bps":            rtTraffic.TxRateBps,
+			"rx_rate_bps":            rtTraffic.RxRateBps,
+			"peak_tx_rate_bps":       rtTraffic.PeakTxRateBps,
+			"peak_rx_rate_bps":       rtTraffic.PeakRxRateBps,
+			"requests_per_min":       rtTraffic.RequestsPerMin,
+		},
+		"speed_history": rtTraffic.History,
+		"traffic_map": map[string]any{
+			"origin":                origin,
+			"nodes_by_region":       s.app.Dispatcher.RegionStats(),
+			"flows":                 flowSnap.Flows,
+			"top_exits":             flowSnap.TopExits,
+			"top_targets":           flowSnap.TopTargets,
+			"active_list":           flowSnap.ActiveList,
+			"total_window_requests": flowSnap.TotalWindowRequests,
+		},
+	})
+}
+
+func (s *Server) handleSetDashboardOrigin(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		OriginRegion string `json:"origin_region"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid payload"})
+		return
+	}
+	reg := strings.TrimSpace(req.OriginRegion)
+	if reg != "" {
+		reg = core.NormalizeRegion(reg)
+		if reg == "OTHER" {
+			reg = ""
+		}
+	}
+
+	settings, err := s.app.Repo.GetSettings(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+		return
+	}
+	settings.OriginRegion = reg
+	if err := s.app.Repo.SaveSettings(r.Context(), settings); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+		return
+	}
+	if s.app.Geo != nil {
+		s.app.Geo.SetManualOrigin(reg)
+		if reg == "" {
+			s.app.Geo.DetectOriginAsync()
+		}
+		writeJSON(w, http.StatusOK, s.app.Geo.GetOrigin())
+		return
+	}
+	writeJSON(w, http.StatusOK, core.OriginInfo{Region: reg})
+}
+
 // --- Subscriptions ---
 
 func (s *Server) handleListSubscriptions(w http.ResponseWriter, r *http.Request) {

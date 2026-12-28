@@ -11,6 +11,7 @@ const enNames =
     : null;
 
 const customNames: Record<string, { zh: string; en: string }> = {
+  CN: { zh: '中国', en: 'China' },
   HK: { zh: '中国香港', en: 'Hong Kong' },
   TW: { zh: '中国台湾', en: 'Taiwan' },
   MO: { zh: '中国澳门', en: 'Macau' },
@@ -29,7 +30,7 @@ const customNames: Record<string, { zh: string; en: string }> = {
 };
 
 export const COMMON_REGION_CODES = [
-  'HK', 'TW', 'MO', 'JP', 'SG', 'KR', 'US', 'GB', 'DE', 'FR', 'NL', 'CA', 'AU',
+  'CN', 'HK', 'TW', 'MO', 'JP', 'SG', 'KR', 'US', 'GB', 'DE', 'FR', 'NL', 'CA', 'AU',
   'IN', 'MY', 'TH', 'VN', 'PH', 'ID', 'TR', 'RU', 'BR', 'AR', 'IT', 'ES', 'CH',
   'SE', 'NO', 'FI', 'PL', 'IE', 'AE', 'ZA', 'UA', 'MX', 'IL', 'NZ', 'AT', 'BE',
   'CZ', 'DK', 'PT', 'GR', 'HU', 'RO', 'LU', 'OTHER',

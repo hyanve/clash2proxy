@@ -27,6 +27,93 @@ export interface DashboardData {
   hourly_stats: HourlyTrafficPoint[];
 }
 
+export interface SpeedPoint {
+  ts: number;
+  time: string;
+  tx_bps: number;
+  rx_bps: number;
+  active_conns: number;
+  requests: number;
+}
+
+export interface RuntimeStats {
+  mem_alloc_bytes: number;
+  mem_inuse_bytes: number;
+  mem_sys_bytes: number;
+  num_gc: number;
+  goroutines: number;
+  uptime_sec: number;
+  loaded_adapters: number;
+  active_connections: number;
+  active_sticky_sessions: number;
+  tx_rate_bps: number;
+  rx_rate_bps: number;
+  peak_tx_rate_bps: number;
+  peak_rx_rate_bps: number;
+  requests_per_min: number;
+}
+
+export interface OriginInfo {
+  region: string;
+  ip?: string;
+  auto_detected: boolean;
+}
+
+export interface FlowRoute {
+  origin_region: string;
+  exit_region: string;
+  target_region: string;
+  active_conns: number;
+  requests: number;
+  tx_bytes: number;
+  rx_bytes: number;
+  last_seen_ms: number;
+  sample_targets?: string[];
+  sample_nodes?: string[];
+}
+
+export interface CountryFlowStat {
+  region: string;
+  active_conns: number;
+  requests: number;
+  tx_bytes: number;
+  rx_bytes: number;
+}
+
+export interface ActiveConnInfo {
+  id: number;
+  protocol: string;
+  account_name: string;
+  client_ip: string;
+  target: string;
+  target_host: string;
+  target_region: string;
+  node_id: number;
+  node_name: string;
+  exit_region: string;
+  exit_ip: string;
+  started_at: string;
+  duration_ms: number;
+  tx_bytes: number;
+  rx_bytes: number;
+}
+
+export interface TrafficMapData {
+  origin: OriginInfo;
+  nodes_by_region: RegionStat[];
+  flows: FlowRoute[];
+  top_exits: CountryFlowStat[];
+  top_targets: CountryFlowStat[];
+  active_list: ActiveConnInfo[];
+  total_window_requests: number;
+}
+
+export interface DashboardRealtimeData {
+  runtime: RuntimeStats;
+  speed_history: SpeedPoint[];
+  traffic_map: TrafficMapData;
+}
+
 export interface URLTestResult {
   node_id: number;
   node_name?: string;
@@ -152,6 +239,7 @@ export interface AccessLog {
   account_name: string;
   protocol: string;
   target: string;
+  target_region?: string;
   req_region: string;
   session_id: string;
   node_id: number;
@@ -181,4 +269,5 @@ export interface SystemSettings {
   default_exclude_regex: string;
   proxy_host?: string;
   proxy_port?: string;
+  origin_region?: string;
 }

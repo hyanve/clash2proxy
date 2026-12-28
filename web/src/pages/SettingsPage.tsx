@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { Button, Card, Col, Form, Input, InputNumber, Row, Tabs, message } from 'antd';
+import { Button, Card, Col, Form, Input, InputNumber, Row, Select, Tabs, message } from 'antd';
 import { FilterOutlined, LockOutlined, RetweetOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { api } from '../api';
 import { SystemSettings } from '../types';
 import { useApp } from '../context/AppContext';
+import { COMMON_REGION_CODES, formatRegionLabel } from '../utils/regions';
 
 export const SettingsPage: React.FC = () => {
-  const { t, setAuth, username } = useApp();
+  const { t, locale, setAuth, username } = useApp();
   const [form] = Form.useForm<SystemSettings>();
   const [passForm] = Form.useForm();
   const [saving, setSaving] = useState(false);
@@ -20,7 +21,11 @@ export const SettingsPage: React.FC = () => {
     try {
       const values = await form.validateFields();
       setSaving(true);
-      await api.put('/api/v1/settings', { ...values, block_private_ips: true });
+      await api.put('/api/v1/settings', {
+        ...values,
+        origin_region: values.origin_region || '',
+        block_private_ips: true,
+      });
       message.success(t('saved'));
     } catch (err: any) {
       if (err?.message) message.error(err.message);
@@ -150,14 +155,28 @@ export const SettingsPage: React.FC = () => {
               children: (
                 <div style={{ maxWidth: 760, paddingTop: 8 }}>
                   <Row gutter={16}>
-                    <Col xs={24} md={14}>
+                    <Col xs={24} md={10}>
                       <Form.Item name="proxy_host" label={t('defaultProxyHost')}>
                         <Input placeholder={t('defaultProxyHostPlaceholder')} />
                       </Form.Item>
                     </Col>
-                    <Col xs={24} md={10}>
+                    <Col xs={24} md={7}>
                       <Form.Item name="proxy_port" label={t('defaultProxyPort')}>
                         <Input placeholder={t('defaultProxyPortPlaceholder')} />
+                      </Form.Item>
+                    </Col>
+                    <Col xs={24} md={7}>
+                      <Form.Item name="origin_region" label={t('originRegionSetting')}>
+                        <Select
+                          allowClear
+                          showSearch
+                          optionFilterProp="label"
+                          placeholder={t('originRegionPlaceholder')}
+                          options={COMMON_REGION_CODES.filter((c) => c !== 'OTHER').map((code) => ({
+                            value: code,
+                            label: formatRegionLabel(code, locale),
+                          }))}
+                        />
                       </Form.Item>
                     </Col>
                   </Row>

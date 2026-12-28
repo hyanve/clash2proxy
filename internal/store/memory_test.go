@@ -65,4 +65,46 @@ func TestMemoryStoreCoreOperations(t *testing.T) {
 	if len(logs) != 3 || logs[0].ID != 5 || logs[2].ID != 3 {
 		t.Fatalf("unexpected ring buffer order: %+v", logs)
 	}
+
+	// Real-time speed & request rate sampling
+	s.AddLiveTraffic(2048, 8192)
+	s.IncLiveRequest()
+	s.IncLiveRequest()
+	s.SampleRealtime()
+	rt := s.GetRealtimeTraffic()
+	if rt.TxRateBps != 2048 || rt.RxRateBps != 8192 || rt.RequestsPerMin != 2 {
+		t.Fatalf("unexpected realtime traffic snapshot: %+v", rt)
+	}
+	if len(rt.History) != realtimeHistoryCap {
+		t.Fatalf("expected padded history len %d, got %d", realtimeHistoryCap, len(rt.History))
+	}
+
+	// 3-hop active connection + recent flow aggregation + Geo backfill
+	cid := s.RegisterActiveConn(ActiveConnInfo{
+		Protocol:     "https",
+		AccountName:  "u1",
+		Target:       "api.example.test:443",
+		TargetHost:   "api.example.test",
+		TargetRegion: "OTHER",
+		NodeID:       10,
+		NodeName:     "JP-01",
+		ExitRegion:   "JP",
+		ExitIP:       "203.0.113.10",
+	})
+	s.UpdateActiveConnBytes(cid, 500, 1500)
+	s.BackfillTargetRegion("api.example.test", "US")
+
+	snap := s.GetTrafficMapSnapshot("CN", 5*time.Minute)
+	if len(snap.ActiveList) != 1 || snap.ActiveList[0].TargetRegion != "US" || snap.ActiveList[0].RxBytes != 1500 {
+		t.Fatalf("unexpected active list after backfill: %+v", snap.ActiveList)
+	}
+	if len(snap.Flows) != 1 || snap.Flows[0].OriginRegion != "CN" || snap.Flows[0].ExitRegion != "JP" || snap.Flows[0].TargetRegion != "US" || snap.Flows[0].ActiveConns != 1 {
+		t.Fatalf("unexpected active 3-hop flow: %+v", snap.Flows)
+	}
+
+	s.UnregisterActiveConn(cid)
+	snapAfter := s.GetTrafficMapSnapshot("CN", 5*time.Minute)
+	if len(snapAfter.ActiveList) != 0 || len(snapAfter.Flows) != 1 || snapAfter.Flows[0].Requests != 1 || snapAfter.Flows[0].RxBytes != 1500 {
+		t.Fatalf("unexpected recent 3-hop flow after close: %+v", snapAfter)
+	}
 }

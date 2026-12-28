@@ -1,7 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Button, Card, Col, Input, Row, Space, Statistic, Table, Tag, Tooltip, Typography } from 'antd';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Button, Card, Col, Input, Row, Space, Statistic, Table, Tag, Tooltip, Typography, message } from 'antd';
 import {
+  ArrowDownOutlined,
+  ArrowUpOutlined,
   CloudServerOutlined,
+  DashboardOutlined,
+  DatabaseOutlined,
   GlobalOutlined,
   LinkOutlined,
   ReloadOutlined,
@@ -10,11 +14,13 @@ import {
   ThunderboltOutlined,
 } from '@ant-design/icons';
 import { api } from '../api';
-import { DashboardData, HourlyTrafficPoint, RegionStat } from '../types';
+import { DashboardData, DashboardRealtimeData, HourlyTrafficPoint, RegionStat } from '../types';
 import { useApp } from '../context/AppContext';
-import { formatBytes } from '../utils/format';
+import { formatBytes, formatSpeed, formatUptime } from '../utils/format';
 import { RegionTag } from '../components/RegionTag';
 import { formatRegionLabel } from '../utils/regions';
+import { RealtimeSpeedChart } from '../components/RealtimeSpeedChart';
+import { TrafficMapCard } from '../components/TrafficMapCard';
 
 const { Text } = Typography;
 
@@ -121,11 +127,15 @@ const HourlyTrafficChart: React.FC<{ points: HourlyTrafficPoint[]; isDark: boole
 
 export const DashboardPage: React.FC = () => {
   const { t, locale, themeMode } = useApp();
+  const isDark = themeMode === 'dark';
+
   const [data, setData] = useState<DashboardData | null>(null);
+  const [realtime, setRealtime] = useState<DashboardRealtimeData | null>(null);
   const [loading, setLoading] = useState(false);
   const [regionQuery, setRegionQuery] = useState('');
+  const [windowSec, setWindowSec] = useState(600);
 
-  const load = async () => {
+  const loadDashboard = useCallback(async () => {
     setLoading(true);
     try {
       const res = await api.get<DashboardData>('/api/v1/dashboard');
@@ -133,13 +143,49 @@ export const DashboardPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
+
+  const loadRealtime = useCallback(async (winSec: number) => {
+    try {
+      const res = await api.get<DashboardRealtimeData>(`/api/v1/dashboard/realtime?window_sec=${winSec}`);
+      setRealtime(res);
+    } catch {
+      // ignore transient poll errors
+    }
+  }, []);
 
   useEffect(() => {
-    load();
-    const timer = setInterval(load, 8000);
+    loadDashboard();
+    const timer = setInterval(() => {
+      if (!document.hidden) loadDashboard();
+    }, 10000);
     return () => clearInterval(timer);
-  }, []);
+  }, [loadDashboard]);
+
+  useEffect(() => {
+    loadRealtime(windowSec);
+    const timer = setInterval(() => {
+      if (!document.hidden) loadRealtime(windowSec);
+    }, 1500);
+    const onVisible = () => {
+      if (!document.hidden) loadRealtime(windowSec);
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [loadRealtime, windowSec]);
+
+  const handleOriginChange = async (region: string) => {
+    try {
+      await api.put('/api/v1/dashboard/origin', { origin_region: region });
+      await loadRealtime(windowSec);
+      message.success(t('saved'));
+    } catch (err: any) {
+      message.error(err?.message || 'Failed');
+    }
+  };
 
   const filteredRegions = useMemo(() => {
     const q = regionQuery.trim().toLowerCase();
@@ -151,80 +197,219 @@ export const DashboardPage: React.FC = () => {
     });
   }, [data, regionQuery, locale]);
 
+  const rt = realtime?.runtime;
+  const memInuse = rt?.mem_inuse_bytes ?? 0;
+  const memAlloc = rt?.mem_alloc_bytes ?? 0;
+  const memSys = rt?.mem_sys_bytes ?? 0;
+  const memPct = memSys > 0 ? Math.min(100, Math.round((memInuse / memSys) * 100)) : 0;
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {/* Top Overview KPI Grid: Pool Summary + Real-time Speed, Core Memory & Runtime Telemetry */}
       <Row gutter={[16, 16]}>
-        <Col xs={24} sm={12} lg={8}>
-          <Card>
+        <Col xs={24} sm={12} xl={6}>
+          <Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '14px 16px' } }}>
             <Statistic
               title={t('healthyNodes')}
               value={data?.healthy_nodes ?? 0}
               suffix={`/ ${data?.enabled_nodes ?? 0}`}
               prefix={<CloudServerOutlined />}
-              styles={{ content: { color: '#52c41a' } }}
+              styles={{ content: { color: '#52c41a', fontSize: 22 } }}
             />
           </Card>
         </Col>
-        <Col xs={24} sm={12} lg={8}>
-          <Card>
+        <Col xs={24} sm={12} xl={6}>
+          <Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '14px 16px' } }}>
             <Statistic
               title={t('uniqueExitIPs')}
               value={data?.unique_exit_ips ?? 0}
               prefix={<GlobalOutlined />}
-              styles={{ content: { color: '#1677ff' } }}
+              styles={{ content: { color: '#1677ff', fontSize: 22 } }}
             />
           </Card>
         </Col>
-        <Col xs={24} sm={12} lg={8}>
-          <Card>
-            <Statistic
-              title={t('activeConns')}
-              value={data?.active_connections ?? 0}
-              prefix={<ThunderboltOutlined />}
-            />
-          </Card>
-        </Col>
-        <Col xs={24} sm={12} lg={8}>
-          <Card>
-            <Statistic
-              title={t('activeSticky')}
-              value={data?.active_sticky_sessions ?? 0}
-              prefix={<LinkOutlined />}
-            />
-          </Card>
-        </Col>
-        <Col xs={24} sm={12} lg={8}>
-          <Card>
+        <Col xs={24} sm={12} xl={6}>
+          <Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '14px 16px' } }}>
             <Statistic
               title={t('totalTraffic')}
               value={formatBytes(data?.total_traffic_bytes)}
               prefix={<SwapOutlined />}
+              styles={{ content: { fontSize: 22 } }}
             />
           </Card>
         </Col>
-        <Col xs={24} sm={12} lg={8}>
-          <Card>
+        <Col xs={24} sm={12} xl={6}>
+          <Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '14px 16px' } }}>
             <Statistic
               title={t('totalAccounts')}
               value={data?.total_accounts ?? 0}
               suffix={`/ ${data?.total_subscriptions ?? 0}`}
               prefix={<TeamOutlined />}
+              styles={{ content: { fontSize: 22 } }}
             />
+          </Card>
+        </Col>
+
+        <Col xs={24} sm={12} xl={6}>
+          <Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '14px 16px' } }}>
+            <div style={{ fontSize: 12, color: isDark ? 'rgba(255,255,255,0.55)' : 'rgba(0,0,0,0.48)', marginBottom: 6 }}>
+              <DashboardOutlined style={{ marginRight: 6, color: '#13c2c2' }} />
+              {t('realtimeSpeed')}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 14, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 20, fontWeight: 700, color: '#13c2c2', fontFamily: 'ui-monospace, SFMono-Regular, monospace' }}>
+                <ArrowDownOutlined style={{ fontSize: 14, marginRight: 3 }} />
+                {formatSpeed(rt?.rx_rate_bps)}
+              </span>
+              <span style={{ fontSize: 15, fontWeight: 600, color: '#1677ff', fontFamily: 'ui-monospace, SFMono-Regular, monospace' }}>
+                <ArrowUpOutlined style={{ fontSize: 12, marginRight: 2 }} />
+                {formatSpeed(rt?.tx_rate_bps)}
+              </span>
+            </div>
+            <div style={{ marginTop: 8, fontSize: 11, color: isDark ? 'rgba(255,255,255,0.48)' : 'rgba(0,0,0,0.45)' }}>
+              {t('peakLabel')}: ↓ {formatSpeed(rt?.peak_rx_rate_bps)} · ↑ {formatSpeed(rt?.peak_tx_rate_bps)}
+            </div>
+          </Card>
+        </Col>
+
+        <Col xs={24} sm={12} xl={6}>
+          <Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '14px 16px' } }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+              <span style={{ fontSize: 12, color: isDark ? 'rgba(255,255,255,0.55)' : 'rgba(0,0,0,0.48)' }}>
+                <DatabaseOutlined style={{ marginRight: 6, color: '#722ed1' }} />
+                {t('coreMemory')}
+              </span>
+              <Text type="secondary" style={{ fontSize: 11 }}>
+                GC #{rt?.num_gc ?? 0}
+              </Text>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
+              <span style={{ fontSize: 20, fontWeight: 700, fontFamily: 'ui-monospace, SFMono-Regular, monospace' }}>
+                {formatBytes(memInuse)}
+              </span>
+              <Text type="secondary" style={{ fontSize: 12 }}>
+                / {formatBytes(memSys)} {t('sysMem')}
+              </Text>
+            </div>
+            <div
+              style={{
+                marginTop: 8,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                fontSize: 11,
+                color: isDark ? 'rgba(255,255,255,0.48)' : 'rgba(0,0,0,0.45)',
+              }}
+            >
+              <span>
+                {t('heapAlloc')}: {formatBytes(memAlloc)}
+              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <div
+                  style={{
+                    width: 56,
+                    height: 5,
+                    borderRadius: 3,
+                    overflow: 'hidden',
+                    background: isDark ? 'rgba(255,255,255,0.08)' : '#e8edf5',
+                  }}
+                >
+                  <div
+                    style={{
+                      width: `${memPct}%`,
+                      height: '100%',
+                      borderRadius: 3,
+                      background: 'linear-gradient(90deg, #722ed1 0%, #1677ff 100%)',
+                    }}
+                  />
+                </div>
+                <span style={{ fontFamily: 'ui-monospace, SFMono-Regular, monospace' }}>{memPct}%</span>
+              </div>
+            </div>
+          </Card>
+        </Col>
+
+        <Col xs={24} sm={12} xl={6}>
+          <Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '14px 16px' } }}>
+            <div style={{ fontSize: 12, color: isDark ? 'rgba(255,255,255,0.55)' : 'rgba(0,0,0,0.48)', marginBottom: 6 }}>
+              <ThunderboltOutlined style={{ marginRight: 6, color: '#fa8c16' }} />
+              {t('activeConns')} / {t('requestRate1m')}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 12 }}>
+              <span style={{ fontSize: 20, fontWeight: 700, fontFamily: 'ui-monospace, SFMono-Regular, monospace' }}>
+                {rt?.active_connections ?? data?.active_connections ?? 0}
+              </span>
+              <Tag color="blue" style={{ margin: 0, fontSize: 11 }}>
+                {rt?.requests_per_min ?? 0} req/min
+              </Tag>
+            </div>
+            <div style={{ marginTop: 8, fontSize: 11, color: isDark ? 'rgba(255,255,255,0.48)' : 'rgba(0,0,0,0.45)' }}>
+              <LinkOutlined style={{ marginRight: 4 }} />
+              {t('activeSticky')}: {rt?.active_sticky_sessions ?? data?.active_sticky_sessions ?? 0}
+            </div>
+          </Card>
+        </Col>
+
+        <Col xs={24} sm={12} xl={6}>
+          <Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '14px 16px' } }}>
+            <div style={{ fontSize: 12, color: isDark ? 'rgba(255,255,255,0.55)' : 'rgba(0,0,0,0.48)', marginBottom: 6 }}>
+              <CloudServerOutlined style={{ marginRight: 6, color: '#52c41a' }} />
+              {t('coreRuntime')}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 20, fontWeight: 700, fontFamily: 'ui-monospace, SFMono-Regular, monospace' }}>
+                {rt?.goroutines ?? 0}
+              </span>
+              <Text type="secondary" style={{ fontSize: 12 }}>
+                {t('goroutinesLabel')} · {rt?.loaded_adapters ?? 0} {t('adaptersLabel')}
+              </Text>
+            </div>
+            <div style={{ marginTop: 8, fontSize: 11, color: isDark ? 'rgba(255,255,255,0.48)' : 'rgba(0,0,0,0.45)' }}>
+              {t('uptimeLabel')}: {formatUptime(rt?.uptime_sec)}
+            </div>
           </Card>
         </Col>
       </Row>
 
-      <Card
-        title={t('hourlyTraffic')}
-        extra={
-          <Button icon={<ReloadOutlined />} onClick={load} loading={loading}>
-            {t('refresh')}
-          </Button>
-        }
-      >
-        <HourlyTrafficChart points={data?.hourly_stats || []} isDark={themeMode === 'dark'} />
-      </Card>
+      {/* Row 2: Global 3-Hop Pixel Traffic Map (3D Globe + 2D Map Switchable) */}
+      <TrafficMapCard
+        data={realtime?.traffic_map ?? null}
+        windowSec={windowSec}
+        onWindowSecChange={setWindowSec}
+        onOriginChange={handleOriginChange}
+        isDark={isDark}
+      />
 
+      {/* Row 3: 60s Real-Time Speed Chart + 24h Hourly Traffic Chart */}
+      <Row gutter={[16, 16]}>
+        <Col xs={24} lg={12}>
+          <Card title={t('realtimeSpeedChart')}>
+            <RealtimeSpeedChart
+              points={realtime?.speed_history || []}
+              txRateBps={rt?.tx_rate_bps ?? 0}
+              rxRateBps={rt?.rx_rate_bps ?? 0}
+              peakTxRateBps={rt?.peak_tx_rate_bps ?? 0}
+              peakRxRateBps={rt?.peak_rx_rate_bps ?? 0}
+              isDark={isDark}
+            />
+          </Card>
+        </Col>
+        <Col xs={24} lg={12}>
+          <Card
+            title={t('hourlyTraffic')}
+            extra={
+              <Button size="small" icon={<ReloadOutlined />} onClick={loadDashboard} loading={loading}>
+                {t('refresh')}
+              </Button>
+            }
+          >
+            <HourlyTrafficChart points={data?.hourly_stats || []} isDark={isDark} />
+          </Card>
+        </Col>
+      </Row>
+
+      {/* Region Distribution Table */}
       <Card
         title={t('regionDistribution')}
         extra={

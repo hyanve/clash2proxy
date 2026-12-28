@@ -42,6 +42,7 @@ func main() {
 
 	memStore := store.NewMemoryStore(2000)
 	app := service.NewApp(repository, memStore)
+	app.Geo.LoadMMDB(cfg.DataDir)
 	if err := app.Start(context.Background()); err != nil {
 		log.Fatalf("start app: %v", err)
 	}

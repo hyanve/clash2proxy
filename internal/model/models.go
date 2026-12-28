@@ -139,6 +139,7 @@ type SystemSettings struct {
 	DefaultExcludeRegex     string `json:"default_exclude_regex"`
 	ProxyHost               string `json:"proxy_host"`
 	ProxyPort               string `json:"proxy_port"`
+	OriginRegion            string `json:"origin_region"`
 }
 
 func DefaultSystemSettings() SystemSettings {
@@ -163,9 +164,10 @@ type AccessLog struct {
 	Timestamp   time.Time `json:"timestamp"`
 	ClientIP    string    `json:"client_ip"`
 	AccountName string    `json:"account_name"`
-	Protocol    string    `json:"protocol"` // "http", "https", "socks5"
-	Target      string    `json:"target"`
-	ReqRegion   string    `json:"req_region"`
+	Protocol     string    `json:"protocol"` // "http", "https", "socks5"
+	Target       string    `json:"target"`
+	TargetRegion string    `json:"target_region,omitempty"`
+	ReqRegion    string    `json:"req_region"`
 	SessionID   string    `json:"session_id"`
 	NodeID      int64     `json:"node_id"`
 	NodeName    string    `json:"node_name"`

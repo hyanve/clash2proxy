@@ -87,6 +87,8 @@ func (s *Server) registerRoutes() {
 	s.handleAuth("GET /api/v1/auth/me", s.handleMe)
 	s.handleAuth("PUT /api/v1/auth/password", s.handleChangePassword)
 	s.handleAuth("GET /api/v1/dashboard", s.handleDashboard)
+	s.handleAuth("GET /api/v1/dashboard/realtime", s.handleDashboardRealtime)
+	s.handleAuth("PUT /api/v1/dashboard/origin", s.handleSetDashboardOrigin)
 
 	s.handleAuth("GET /api/v1/subscriptions", s.handleListSubscriptions)
 	s.handleAuth("POST /api/v1/subscriptions", s.handleCreateSubscription)

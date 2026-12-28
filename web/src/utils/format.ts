@@ -12,6 +12,23 @@ export function formatBytes(bytes?: number): string {
   return `${val.toFixed(val >= 100 || idx === 0 ? 0 : 2)} ${units[idx]}`;
 }
 
+export function formatSpeed(bps?: number): string {
+  if (!bps || bps <= 0) return '0 B/s';
+  return `${formatBytes(bps)}/s`;
+}
+
+export function formatUptime(sec?: number): string {
+  if (!sec || sec <= 0) return '0s';
+  const d = Math.floor(sec / 86400);
+  const h = Math.floor((sec % 86400) / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = Math.floor(sec % 60);
+  if (d > 0) return `${d}d ${String(h).padStart(2, '0')}h ${String(m).padStart(2, '0')}m`;
+  if (h > 0) return `${h}h ${String(m).padStart(2, '0')}m ${String(s).padStart(2, '0')}s`;
+  if (m > 0) return `${m}m ${String(s).padStart(2, '0')}s`;
+  return `${s}s`;
+}
+
 export async function decodeQRImageFile(file: File): Promise<string | null> {
   return new Promise((resolve) => {
     const url = URL.createObjectURL(file);
