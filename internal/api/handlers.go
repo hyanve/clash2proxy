@@ -2,6 +2,9 @@ package api
 
 import (
 	"context"
+	"encoding/json"
+	"io"
+	"net"
 	"net/http"
 	"regexp"
 	"sort"
@@ -13,6 +16,7 @@ import (
 
 	"clash2proxy/internal/core"
 	"clash2proxy/internal/model"
+	"clash2proxy/internal/proxy"
 )
 
 // --- Setup & Auth ---
@@ -253,6 +257,8 @@ func (s *Server) handleDashboardRealtime(w http.ResponseWriter, r *http.Request)
 			"goroutines":             rtMetrics.Goroutines,
 			"uptime_sec":             rtMetrics.UptimeSec,
 			"loaded_adapters":        rtMetrics.LoadedAdapters,
+			"core_version":           rtMetrics.CoreVersion,
+			"go_version":             rtMetrics.GoVersion,
 			"active_connections":     s.app.State.ActiveConnections(),
 			"active_sticky_sessions": s.app.State.ActiveStickyCount(),
 			"tx_rate_bps":            rtTraffic.TxRateBps,
@@ -309,6 +315,149 @@ func (s *Server) handleSetDashboardOrigin(w http.ResponseWriter, r *http.Request
 		return
 	}
 	writeJSON(w, http.StatusOK, core.OriginInfo{Region: reg})
+}
+
+type coreUpdateResult struct {
+	CurrentVersion string `json:"current_version"`
+	LatestVersion  string `json:"latest_version"`
+	HasUpdate      bool   `json:"has_update"`
+	ReleaseURL     string `json:"release_url"`
+	PublishedAt    string `json:"published_at,omitempty"`
+	GoVersion      string `json:"go_version"`
+}
+
+func (s *Server) handleCheckCoreUpdate(w http.ResponseWriter, r *http.Request) {
+	force := r.URL.Query().Get("force") == "1" || strings.EqualFold(r.URL.Query().Get("force"), "true")
+
+	if !force {
+		s.coreUpdateMu.Lock()
+		if s.coreUpdateCache != nil && time.Since(s.coreUpdateAt) < 10*time.Minute {
+			cached := *s.coreUpdateCache
+			s.coreUpdateMu.Unlock()
+			writeJSON(w, http.StatusOK, cached)
+			return
+		}
+		s.coreUpdateMu.Unlock()
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	latestTag, releaseURL, publishedAt, err := s.fetchLatestMihomoRelease(ctx)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{
+			"error":           "failed to check latest Mihomo release: " + err.Error(),
+			"current_version": s.app.CoreVersion(),
+			"go_version":      s.app.GoVersion(),
+		})
+		return
+	}
+
+	cur := s.app.CoreVersion()
+	res := coreUpdateResult{
+		CurrentVersion: cur,
+		LatestVersion:  latestTag,
+		HasUpdate:      compareSemver(latestTag, cur) > 0,
+		ReleaseURL:     releaseURL,
+		PublishedAt:    publishedAt,
+		GoVersion:      s.app.GoVersion(),
+	}
+
+	s.coreUpdateMu.Lock()
+	cp := res
+	s.coreUpdateCache = &cp
+	s.coreUpdateAt = time.Now()
+	s.coreUpdateMu.Unlock()
+
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) fetchLatestMihomoRelease(ctx context.Context) (tag, url, publishedAt string, err error) {
+	const apiURL = "https://api.github.com/repos/MetaCubeX/mihomo/releases/latest"
+
+	doFetch := func(tr *http.Transport) (string, string, string, error) {
+		defer tr.CloseIdleConnections()
+		client := &http.Client{Transport: tr, Timeout: 6 * time.Second}
+		req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
+		if reqErr != nil {
+			return "", "", "", reqErr
+		}
+		req.Header.Set("Accept", "application/vnd.github+json")
+		req.Header.Set("User-Agent", "clash2proxy/1.0")
+		resp, doErr := client.Do(req)
+		if doErr != nil {
+			return "", "", "", doErr
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return "", "", "", http.ErrNotSupported
+		}
+		var body struct {
+			TagName     string `json:"tag_name"`
+			HTMLURL     string `json:"html_url"`
+			PublishedAt string `json:"published_at"`
+		}
+		if decErr := json.NewDecoder(io.LimitReader(resp.Body, 32*1024)).Decode(&body); decErr != nil {
+			return "", "", "", decErr
+		}
+		return strings.TrimSpace(body.TagName), strings.TrimSpace(body.HTMLURL), strings.TrimSpace(body.PublishedAt), nil
+	}
+
+	// 1. Try direct first
+	tag, url, publishedAt, err = doFetch(&http.Transport{DisableKeepAlives: true})
+	if err == nil && tag != "" {
+		return tag, url, publishedAt, nil
+	}
+
+	// 2. Fallback via healthy proxy pool node if direct GitHub API is blocked
+	if s.app.Dispatcher != nil {
+		poolTr := &http.Transport{
+			DisableKeepAlives: true,
+			DialContext: func(dCtx context.Context, network, addr string) (net.Conn, error) {
+				h, port, splitErr := core.SplitHostPortUint16(addr)
+				if splitErr != nil {
+					return nil, splitErr
+				}
+				conn, _, _, dialErr := s.app.Dispatcher.DialWithRetry(dCtx, proxy.DispatchRequest{
+					TargetHost: h,
+					TargetPort: port,
+				})
+				return conn, dialErr
+			},
+		}
+		if t2, u2, p2, e2 := doFetch(poolTr); e2 == nil && t2 != "" {
+			return t2, u2, p2, nil
+		}
+	}
+	return "", "", "", err
+}
+
+// compareSemver compares two vX.Y.Z version strings; returns >0 if a > b, 0 if equal, <0 if a < b.
+func compareSemver(a, b string) int {
+	parse := func(v string) [3]int {
+		v = strings.TrimPrefix(strings.TrimSpace(v), "v")
+		if idx := strings.IndexAny(v, "-+"); idx >= 0 {
+			v = v[:idx]
+		}
+		parts := strings.Split(v, ".")
+		var out [3]int
+		for i := 0; i < 3 && i < len(parts); i++ {
+			if n, err := strconv.Atoi(parts[i]); err == nil {
+				out[i] = n
+			}
+		}
+		return out
+	}
+	pa, pb := parse(a), parse(b)
+	for i := 0; i < 3; i++ {
+		if pa[i] != pb[i] {
+			if pa[i] > pb[i] {
+				return 1
+			}
+			return -1
+		}
+	}
+	return 0
 }
 
 // --- Subscriptions ---

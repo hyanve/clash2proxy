@@ -44,6 +44,8 @@ export interface RuntimeStats {
   goroutines: number;
   uptime_sec: number;
   loaded_adapters: number;
+  core_version?: string;
+  go_version?: string;
   active_connections: number;
   active_sticky_sessions: number;
   tx_rate_bps: number;
@@ -51,6 +53,15 @@ export interface RuntimeStats {
   peak_tx_rate_bps: number;
   peak_rx_rate_bps: number;
   requests_per_min: number;
+}
+
+export interface CoreUpdateInfo {
+  current_version: string;
+  latest_version: string;
+  has_update: boolean;
+  release_url: string;
+  published_at?: string;
+  go_version?: string;
 }
 
 export interface OriginInfo {

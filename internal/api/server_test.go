@@ -164,3 +164,18 @@ func TestSetupLockAndAPIFlow(t *testing.T) {
 		t.Fatalf("expected 429 after 10 failed logins, got %d", rec.Code)
 	}
 }
+
+func TestCompareSemver(t *testing.T) {
+	if compareSemver("v1.19.36", "v1.19.35") <= 0 {
+		t.Fatalf("expected v1.19.36 > v1.19.35")
+	}
+	if compareSemver("v1.19.35", "v1.19.35") != 0 {
+		t.Fatalf("expected v1.19.35 == v1.19.35")
+	}
+	if compareSemver("v1.19.34", "v1.19.35") >= 0 {
+		t.Fatalf("expected v1.19.34 < v1.19.35")
+	}
+	if compareSemver("v1.20.0-alpha", "v1.19.99") <= 0 {
+		t.Fatalf("expected v1.20.0-alpha > v1.19.99")
+	}
+}

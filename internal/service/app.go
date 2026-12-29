@@ -6,6 +6,7 @@ import (
 	"log"
 	"net"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -25,6 +26,8 @@ type RuntimeMetrics struct {
 	Goroutines     int    `json:"goroutines"`
 	UptimeSec      int64  `json:"uptime_sec"`
 	LoadedAdapters int    `json:"loaded_adapters"`
+	CoreVersion    string `json:"core_version"`
+	GoVersion      string `json:"go_version"`
 }
 
 type App struct {
@@ -38,15 +41,33 @@ type App struct {
 	Dispatcher *proxy.Dispatcher
 	Listeners  *proxy.ListenerManager
 
-	startTime time.Time
-	stopCh    chan struct{}
-	stopOnce  sync.Once
-	probeMu   sync.Mutex
-	probing   bool
+	startTime   time.Time
+	coreVersion string
+	goVersion   string
+	stopCh      chan struct{}
+	stopOnce    sync.Once
+	probeMu     sync.Mutex
+	probing     bool
 
 	memMu      sync.RWMutex
 	cachedMem  RuntimeMetrics
 	memSampled time.Time
+}
+
+func detectEmbeddedCoreVersion() string {
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		for _, dep := range bi.Deps {
+			if dep.Path == "github.com/metacubex/mihomo" {
+				if dep.Replace != nil && dep.Replace.Version != "" {
+					return dep.Replace.Version
+				}
+				if dep.Version != "" {
+					return dep.Version
+				}
+			}
+		}
+	}
+	return "unknown"
 }
 
 func NewApp(r repo.Repository, st store.StateStore) *App {
@@ -63,21 +84,31 @@ func NewApp(r repo.Repository, st store.StateStore) *App {
 	lm.SetGeoResolver(geo)
 
 	app := &App{
-		Repo:       r,
-		State:      st,
-		Engine:     eng,
-		Geo:        geo,
-		Auth:       auth,
-		Guard:      guard,
-		Dispatcher: disp,
-		Listeners:  lm,
-		startTime:  time.Now(),
-		stopCh:     make(chan struct{}),
+		Repo:        r,
+		State:       st,
+		Engine:      eng,
+		Geo:         geo,
+		Auth:        auth,
+		Guard:       guard,
+		Dispatcher:  disp,
+		Listeners:   lm,
+		startTime:   time.Now(),
+		coreVersion: detectEmbeddedCoreVersion(),
+		goVersion:   runtime.Version(),
+		stopCh:      make(chan struct{}),
 	}
 	app.Prober = core.NewProber(eng, r, st, func() {
 		_ = app.ReloadRuntime(context.Background())
 	})
 	return app
+}
+
+func (a *App) CoreVersion() string {
+	return a.coreVersion
+}
+
+func (a *App) GoVersion() string {
+	return a.goVersion
 }
 
 // Start loads all persisted state into memory, starts proxy listeners, and launches background workers.
@@ -138,6 +169,8 @@ func (a *App) RuntimeSnapshot() RuntimeMetrics {
 	}
 	m.Goroutines = runtime.NumGoroutine()
 	m.UptimeSec = int64(time.Since(a.startTime).Seconds())
+	m.CoreVersion = a.coreVersion
+	m.GoVersion = a.goVersion
 	if a.Engine != nil {
 		m.LoadedAdapters = a.Engine.AdapterCount()
 	}

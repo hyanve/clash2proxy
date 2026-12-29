@@ -37,6 +37,10 @@ type Server struct {
 
 	loginMu       sync.Mutex
 	loginAttempts map[string]*loginAttempt
+
+	coreUpdateMu    sync.Mutex
+	coreUpdateCache *coreUpdateResult
+	coreUpdateAt    time.Time
 }
 
 type adminClaims struct {
@@ -89,6 +93,7 @@ func (s *Server) registerRoutes() {
 	s.handleAuth("GET /api/v1/dashboard", s.handleDashboard)
 	s.handleAuth("GET /api/v1/dashboard/realtime", s.handleDashboardRealtime)
 	s.handleAuth("PUT /api/v1/dashboard/origin", s.handleSetDashboardOrigin)
+	s.handleAuth("GET /api/v1/system/core-update", s.handleCheckCoreUpdate)
 
 	s.handleAuth("GET /api/v1/subscriptions", s.handleListSubscriptions)
 	s.handleAuth("POST /api/v1/subscriptions", s.handleCreateSubscription)

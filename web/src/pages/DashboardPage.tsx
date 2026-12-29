@@ -3,6 +3,7 @@ import { Button, Card, Col, Input, Row, Space, Statistic, Table, Tag, Tooltip, T
 import {
   ArrowDownOutlined,
   ArrowUpOutlined,
+  CheckCircleOutlined,
   CloudServerOutlined,
   DashboardOutlined,
   DatabaseOutlined,
@@ -10,11 +11,12 @@ import {
   LinkOutlined,
   ReloadOutlined,
   SwapOutlined,
+  SyncOutlined,
   TeamOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons';
 import { api } from '../api';
-import { DashboardData, DashboardRealtimeData, HourlyTrafficPoint, RegionStat } from '../types';
+import { CoreUpdateInfo, DashboardData, DashboardRealtimeData, HourlyTrafficPoint, RegionStat } from '../types';
 import { useApp } from '../context/AppContext';
 import { formatBytes, formatSpeed, formatUptime } from '../utils/format';
 import { RegionTag } from '../components/RegionTag';
@@ -134,6 +136,8 @@ export const DashboardPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [regionQuery, setRegionQuery] = useState('');
   const [windowSec, setWindowSec] = useState(600);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [coreUpdate, setCoreUpdate] = useState<CoreUpdateInfo | null>(null);
 
   const loadDashboard = useCallback(async () => {
     setLoading(true);
@@ -184,6 +188,23 @@ export const DashboardPage: React.FC = () => {
       message.success(t('saved'));
     } catch (err: any) {
       message.error(err?.message || 'Failed');
+    }
+  };
+
+  const handleCheckCoreUpdate = async () => {
+    setCheckingUpdate(true);
+    try {
+      const info = await api.get<CoreUpdateInfo>('/api/v1/system/core-update?force=1');
+      setCoreUpdate(info);
+      if (info.has_update) {
+        message.info(`${t('coreUpdateAvailable')}: Mihomo ${info.latest_version}`);
+      } else {
+        message.success(`Mihomo ${info.current_version} · ${t('coreUpToDate')}`);
+      }
+    } catch (err: any) {
+      message.error(err?.message || t('coreUpdateFailed'));
+    } finally {
+      setCheckingUpdate(false);
     }
   };
 
@@ -274,14 +295,9 @@ export const DashboardPage: React.FC = () => {
 
         <Col xs={24} sm={12} xl={6}>
           <Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '14px 16px' } }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-              <span style={{ fontSize: 12, color: isDark ? 'rgba(255,255,255,0.55)' : 'rgba(0,0,0,0.48)' }}>
-                <DatabaseOutlined style={{ marginRight: 6, color: '#722ed1' }} />
-                {t('coreMemory')}
-              </span>
-              <Text type="secondary" style={{ fontSize: 11 }}>
-                GC #{rt?.num_gc ?? 0}
-              </Text>
+            <div style={{ fontSize: 12, color: isDark ? 'rgba(255,255,255,0.55)' : 'rgba(0,0,0,0.48)', marginBottom: 6 }}>
+              <DatabaseOutlined style={{ marginRight: 6, color: '#722ed1' }} />
+              {t('coreMemory')}
             </div>
             <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
               <span style={{ fontSize: 20, fontWeight: 700, fontFamily: 'ui-monospace, SFMono-Regular, monospace' }}>
@@ -353,9 +369,64 @@ export const DashboardPage: React.FC = () => {
 
         <Col xs={24} sm={12} xl={6}>
           <Card size="small" style={{ height: '100%' }} styles={{ body: { padding: '14px 16px' } }}>
-            <div style={{ fontSize: 12, color: isDark ? 'rgba(255,255,255,0.55)' : 'rgba(0,0,0,0.48)', marginBottom: 6 }}>
-              <CloudServerOutlined style={{ marginRight: 6, color: '#52c41a' }} />
-              {t('coreRuntime')}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+              <span style={{ fontSize: 12, color: isDark ? 'rgba(255,255,255,0.55)' : 'rgba(0,0,0,0.48)', whiteSpace: 'nowrap' }}>
+                <CloudServerOutlined style={{ marginRight: 6, color: '#52c41a' }} />
+                {t('coreRuntime')}
+              </span>
+              <Space size={4} align="center">
+                {rt?.core_version && (
+                  <Tooltip title={rt.go_version ? `Mihomo ${rt.core_version} · ${rt.go_version}` : `Mihomo ${rt.core_version}`}>
+                    <Tag
+                      color={coreUpdate?.has_update ? 'orange' : 'default'}
+                      style={{
+                        margin: 0,
+                        fontSize: 10.5,
+                        lineHeight: '17px',
+                        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                      }}
+                    >
+                      Mihomo {rt.core_version}
+                    </Tag>
+                  </Tooltip>
+                )}
+                {coreUpdate?.has_update ? (
+                  <Tooltip title={`${t('coreUpdateAvailable')}: ${coreUpdate.latest_version}`}>
+                    <a
+                      href={coreUpdate.release_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      style={{ fontSize: 11, fontWeight: 600, color: '#fa8c16', whiteSpace: 'nowrap' }}
+                    >
+                      {coreUpdate.latest_version} ↗
+                    </a>
+                  </Tooltip>
+                ) : (
+                  <Tooltip
+                    title={
+                      coreUpdate && !coreUpdate.has_update
+                        ? `${t('coreUpToDate')} (${coreUpdate.latest_version})`
+                        : t('checkCoreUpdate')
+                    }
+                  >
+                    <Button
+                      type="text"
+                      size="small"
+                      style={{ width: 20, height: 20, minWidth: 20, padding: 0 }}
+                      icon={
+                        checkingUpdate ? (
+                          <SyncOutlined spin style={{ fontSize: 12 }} />
+                        ) : coreUpdate && !coreUpdate.has_update ? (
+                          <CheckCircleOutlined style={{ fontSize: 12, color: '#52c41a' }} />
+                        ) : (
+                          <SyncOutlined style={{ fontSize: 12, color: isDark ? 'rgba(255,255,255,0.5)' : '#8c8c8c' }} />
+                        )
+                      }
+                      onClick={handleCheckCoreUpdate}
+                    />
+                  </Tooltip>
+                )}
+              </Space>
             </div>
             <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
               <span style={{ fontSize: 20, fontWeight: 700, fontFamily: 'ui-monospace, SFMono-Regular, monospace' }}>
