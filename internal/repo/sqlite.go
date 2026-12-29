@@ -199,6 +199,17 @@ func (r *SQLiteRepo) migrate() error {
 				bi.ruleType, bi.pattern, bi.remark, now)
 		}
 	}
+
+	// Clean up any dangling subscription/node/pool references left from earlier deletions
+	if tx, err := r.db.Begin(); err == nil {
+		if err := pruneNodePoolRefsTx(context.Background(), tx); err == nil {
+			_, _ = tx.Exec(`UPDATE proxy_accounts SET default_pool_id = 0, updated_at = ? WHERE default_pool_id != 0 AND default_pool_id NOT IN (SELECT id FROM node_pools)`, now)
+			_, _ = tx.Exec(`UPDATE proxy_listeners SET default_pool_id = 0, updated_at = ? WHERE default_pool_id != 0 AND default_pool_id NOT IN (SELECT id FROM node_pools)`, now)
+			_ = tx.Commit()
+		} else {
+			_ = tx.Rollback()
+		}
+	}
 	return nil
 }
 
@@ -416,8 +427,19 @@ func (r *SQLiteRepo) UpdateSubscription(ctx context.Context, sub *model.Subscrip
 }
 
 func (r *SQLiteRepo) DeleteSubscription(ctx context.Context, id int64) error {
-	_, err := r.db.ExecContext(ctx, `DELETE FROM subscriptions WHERE id = ?`, id)
-	return err
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM subscriptions WHERE id = ?`, id); err != nil {
+		return err
+	}
+	if err := pruneNodePoolRefsTx(ctx, tx); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // --- Nodes ---
@@ -540,8 +562,19 @@ func (r *SQLiteRepo) AddNodeTraffic(ctx context.Context, nodeID int64, txBytes, 
 }
 
 func (r *SQLiteRepo) DeleteNode(ctx context.Context, id int64) error {
-	_, err := r.db.ExecContext(ctx, `DELETE FROM nodes WHERE id = ?`, id)
-	return err
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM nodes WHERE id = ?`, id); err != nil {
+		return err
+	}
+	if err := pruneNodePoolRefsTx(ctx, tx); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (r *SQLiteRepo) DeleteNodesNotInFingerprints(ctx context.Context, subID int64, keep []string) (int64, error) {
@@ -642,8 +675,122 @@ func (r *SQLiteRepo) UpdateNodePool(ctx context.Context, pool *model.NodePool) e
 }
 
 func (r *SQLiteRepo) DeleteNodePool(ctx context.Context, id int64) error {
-	_, err := r.db.ExecContext(ctx, `DELETE FROM node_pools WHERE id = ?`, id)
-	return err
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM node_pools WHERE id = ?`, id); err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	if _, err := tx.ExecContext(ctx, `UPDATE proxy_accounts SET default_pool_id = 0, updated_at = ? WHERE default_pool_id = ?`, now, id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE proxy_listeners SET default_pool_id = 0, updated_at = ? WHERE default_pool_id = ?`, now, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func pruneNodePoolRefsTx(ctx context.Context, tx *sql.Tx) error {
+	validSubs := make(map[int64]struct{})
+	subRows, err := tx.QueryContext(ctx, `SELECT id FROM subscriptions`)
+	if err != nil {
+		return err
+	}
+	for subRows.Next() {
+		var sid int64
+		if err := subRows.Scan(&sid); err != nil {
+			_ = subRows.Close()
+			return err
+		}
+		validSubs[sid] = struct{}{}
+	}
+	if err := subRows.Err(); err != nil {
+		_ = subRows.Close()
+		return err
+	}
+	_ = subRows.Close()
+
+	validNodes := make(map[int64]struct{})
+	nodeRows, err := tx.QueryContext(ctx, `SELECT id FROM nodes`)
+	if err != nil {
+		return err
+	}
+	for nodeRows.Next() {
+		var nid int64
+		if err := nodeRows.Scan(&nid); err != nil {
+			_ = nodeRows.Close()
+			return err
+		}
+		validNodes[nid] = struct{}{}
+	}
+	if err := nodeRows.Err(); err != nil {
+		_ = nodeRows.Close()
+		return err
+	}
+	_ = nodeRows.Close()
+
+	type poolPatch struct {
+		id      int64
+		subJSON string
+		nodJSON string
+	}
+	var patches []poolPatch
+
+	poolRows, err := tx.QueryContext(ctx, `SELECT id, subscription_ids, node_ids FROM node_pools`)
+	if err != nil {
+		return err
+	}
+	for poolRows.Next() {
+		var pid int64
+		var subRaw, nodRaw string
+		if err := poolRows.Scan(&pid, &subRaw, &nodRaw); err != nil {
+			_ = poolRows.Close()
+			return err
+		}
+		var subIDs, nodeIDs []int64
+		_ = json.Unmarshal([]byte(subRaw), &subIDs)
+		_ = json.Unmarshal([]byte(nodRaw), &nodeIDs)
+
+		filteredSubs := make([]int64, 0, len(subIDs))
+		for _, sid := range subIDs {
+			if _, ok := validSubs[sid]; ok {
+				filteredSubs = append(filteredSubs, sid)
+			}
+		}
+		filteredNodes := make([]int64, 0, len(nodeIDs))
+		for _, nid := range nodeIDs {
+			if _, ok := validNodes[nid]; ok {
+				filteredNodes = append(filteredNodes, nid)
+			}
+		}
+		if len(filteredSubs) != len(subIDs) || len(filteredNodes) != len(nodeIDs) {
+			sb, _ := json.Marshal(filteredSubs)
+			nb, _ := json.Marshal(filteredNodes)
+			patches = append(patches, poolPatch{
+				id:      pid,
+				subJSON: string(sb),
+				nodJSON: string(nb),
+			})
+		}
+	}
+	if err := poolRows.Err(); err != nil {
+		_ = poolRows.Close()
+		return err
+	}
+	_ = poolRows.Close()
+
+	now := time.Now().UTC()
+	for _, p := range patches {
+		if _, err := tx.ExecContext(ctx, `UPDATE node_pools SET subscription_ids = ?, node_ids = ?, updated_at = ? WHERE id = ?`,
+			p.subJSON, p.nodJSON, now, p.id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // --- Proxy Accounts ---

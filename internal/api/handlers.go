@@ -912,7 +912,7 @@ func (s *Server) handleDeletePool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.app.State.ClearPoolBlockedNodes(id)
-	_ = s.app.ReloadRuntime(r.Context())
+	_ = s.app.ReloadAll(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 

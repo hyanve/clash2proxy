@@ -194,7 +194,11 @@ export const PoolsListenersPage: React.FC = () => {
                     icon={<EditOutlined />}
                     onClick={() => {
                       setEditingLn(r);
-                      lnForm.setFieldsValue({ ...r, default_region: r.default_region || undefined });
+                      lnForm.setFieldsValue({
+                        ...r,
+                        default_pool_id: r.default_pool_id && poolNameMap.has(r.default_pool_id) ? r.default_pool_id : 0,
+                        default_region: r.default_region || undefined,
+                      });
                       setLnModal(true);
                     }}
                   />
@@ -245,10 +249,12 @@ export const PoolsListenersPage: React.FC = () => {
             {
               title: t('subscriptions'),
               dataIndex: 'subscription_ids',
-              render: (ids: number[]) =>
-                ids?.length
-                  ? ids.map((id) => <Tag key={id}>{subNameMap.get(id) || `#${id}`}</Tag>)
-                  : t('all'),
+              render: (ids: number[]) => {
+                const validIds = (ids || []).filter((id) => subNameMap.has(id));
+                return validIds.length
+                  ? validIds.map((id) => <Tag key={id}>{subNameMap.get(id)}</Tag>)
+                  : t('all');
+              },
             },
             {
               title: t('region'),
@@ -293,6 +299,7 @@ export const PoolsListenersPage: React.FC = () => {
                       setEditingPool(r);
                       poolForm.setFieldsValue({
                         ...r,
+                        subscription_ids: (r.subscription_ids || []).filter((id) => subNameMap.has(id)),
                         exclude_cf_blocked: r.exclude_cf_blocked ?? true,
                       });
                       setPoolModal(true);

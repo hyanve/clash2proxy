@@ -236,8 +236,10 @@ export const AccountsPage: React.FC = () => {
                     icon={<EditOutlined />}
                     onClick={() => {
                       setEditing(r);
+                      const poolIds = new Set(pools.map((p) => p.id));
                       form.setFieldsValue({
                         ...r,
+                        default_pool_id: r.default_pool_id && poolIds.has(r.default_pool_id) ? r.default_pool_id : 0,
                         traffic_limit_gb: r.traffic_limit_bytes ? +(r.traffic_limit_bytes / 1024 ** 3).toFixed(2) : 0,
                         ip_whitelist_text: (r.ip_whitelist || []).join('\n'),
                       });
