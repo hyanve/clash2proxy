@@ -29,6 +29,55 @@ export function formatUptime(sec?: number): string {
   return `${s}s`;
 }
 
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+export function formatDateTime(iso?: string): string {
+  if (!iso) return '-';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '-';
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+}
+
+export function formatDate(iso?: string): string {
+  if (!iso) return '-';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '-';
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+export type ExpireLevel = 'expired' | 'urgent' | 'warning' | 'normal';
+
+export interface ExpireInfo {
+  level: ExpireLevel;
+  diffMs: number;
+  daysLeft: number;
+  hoursLeft: number;
+}
+
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+
+export function getExpireInfo(expireAt?: string, nowMs = Date.now()): ExpireInfo | null {
+  if (!expireAt) return null;
+  const ts = new Date(expireAt).getTime();
+  if (Number.isNaN(ts)) return null;
+  const diffMs = ts - nowMs;
+  if (diffMs <= 0) {
+    return { level: 'expired', diffMs, daysLeft: 0, hoursLeft: 0 };
+  }
+  const hoursLeft = Math.floor(diffMs / HOUR_MS);
+  const daysLeft = Math.ceil(diffMs / DAY_MS);
+  if (diffMs <= DAY_MS) {
+    return { level: 'urgent', diffMs, daysLeft: 1, hoursLeft };
+  }
+  if (diffMs <= 3 * DAY_MS) {
+    return { level: 'warning', diffMs, daysLeft, hoursLeft };
+  }
+  return { level: 'normal', diffMs, daysLeft, hoursLeft };
+}
+
 export async function decodeQRImageFile(file: File): Promise<string | null> {
   return new Promise((resolve) => {
     const url = URL.createObjectURL(file);

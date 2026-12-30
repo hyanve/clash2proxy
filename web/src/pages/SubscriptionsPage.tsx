@@ -20,15 +20,19 @@ import {
   Table,
   Tabs,
   Tag,
+  Tooltip,
   Typography,
   Upload,
   message,
 } from 'antd';
 import {
   CheckCircleOutlined,
+  ClockCircleOutlined,
+  CloseCircleOutlined,
   CloudServerOutlined,
   DeleteOutlined,
   EditOutlined,
+  ExclamationCircleOutlined,
   GlobalOutlined,
   InboxOutlined,
   PlusOutlined,
@@ -42,7 +46,7 @@ import {
 import { api } from '../api';
 import { BatchURLTestResponse, ProxyNode, Subscription, URLTestResult } from '../types';
 import { useApp } from '../context/AppContext';
-import { decodeQRImageFile, formatBytes } from '../utils/format';
+import { decodeQRImageFile, formatBytes, formatDate, formatDateTime, getExpireInfo } from '../utils/format';
 import { RegionTag } from '../components/RegionTag';
 import { COMMON_REGION_CODES, buildRegionOptions } from '../utils/regions';
 
@@ -330,20 +334,62 @@ export const SubscriptionsPage: React.FC = () => {
           {subs.map((r) => {
             const used = r.upload_bytes + r.download_bytes;
             const pct = r.total_bytes > 0 ? Math.min(100, Math.round((used / r.total_bytes) * 100)) : 0;
+            const expireInfo = getExpireInfo(r.expire_at);
+            const expireCardClass =
+              expireInfo && expireInfo.level !== 'normal'
+                ? `c2p-sub-card is-expire-${expireInfo.level}`
+                : 'c2p-sub-card';
+
+            const expireBadge = (() => {
+              if (!expireInfo || expireInfo.level === 'normal') return null;
+              if (expireInfo.level === 'expired') {
+                return (
+                  <Tag color="error" icon={<CloseCircleOutlined />} style={{ margin: 0 }}>
+                    {t('subExpired')}
+                  </Tag>
+                );
+              }
+              if (expireInfo.level === 'urgent') {
+                const label =
+                  expireInfo.hoursLeft >= 1
+                    ? t('subExpireInHours').replace('{hours}', String(expireInfo.hoursLeft))
+                    : t('subExpireSoon');
+                return (
+                  <Tag color="volcano" icon={<ExclamationCircleOutlined />} style={{ margin: 0 }}>
+                    {label}
+                  </Tag>
+                );
+              }
+              return (
+                <Tag color="warning" icon={<ClockCircleOutlined />} style={{ margin: 0 }}>
+                  {t('subExpireInDays').replace('{days}', String(expireInfo.daysLeft))}
+                </Tag>
+              );
+            })();
+
+            const expireTextType =
+              expireInfo?.level === 'expired' || expireInfo?.level === 'urgent'
+                ? 'danger'
+                : expireInfo?.level === 'warning'
+                  ? 'warning'
+                  : 'secondary';
+
             return (
               <Col xs={24} md={12} xl={8} key={r.id}>
                 <Card
                   size="small"
-                  style={{ height: '100%', opacity: r.enabled ? 1 : 0.65 }}
+                  className={expireCardClass}
+                  style={{ opacity: r.enabled ? 1 : 0.65 }}
                   title={
-                    <Space size={6}>
-                      <Text strong ellipsis style={{ maxWidth: 180 }}>{r.name}</Text>
+                    <Space size={6} wrap>
+                      <Text strong ellipsis style={{ maxWidth: 165 }}>{r.name}</Text>
                       <Tag style={{ margin: 0 }}>{r.source_type.toUpperCase()}</Tag>
                       {r.source_type === 'url' && r.proxy_mode && r.proxy_mode !== 'direct' && (
                         <Tag color={r.proxy_mode === 'pool' ? 'blue' : 'purple'} style={{ margin: 0 }}>
                           {r.proxy_mode.toUpperCase()}
                         </Tag>
                       )}
+                      {expireBadge}
                     </Space>
                   }
                   extra={
@@ -359,21 +405,34 @@ export const SubscriptionsPage: React.FC = () => {
                       <Text type="secondary">{t('subNodesCount')}: <Text strong>{r.node_count}</Text></Text>
                       <Text type="secondary">
                         {t('subLastSync')}:{' '}
-                        {r.last_sync_at ? new Date(r.last_sync_at).toLocaleString() : t('subNeverSync')}
+                        {r.last_sync_at ? formatDateTime(r.last_sync_at) : t('subNeverSync')}
                       </Text>
                     </div>
 
-                    {r.total_bytes > 0 && (
+                    {(r.total_bytes > 0 || r.expire_at) && (
                       <div>
-                        <Progress percent={pct} size="small" style={{ marginBottom: 2 }} />
+                        {r.total_bytes > 0 && (
+                          <Progress
+                            percent={pct}
+                            size="small"
+                            status={expireInfo?.level === 'expired' ? 'exception' : undefined}
+                            style={{ marginBottom: 2 }}
+                          />
+                        )}
                         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
-                          <Text type="secondary">
-                            {formatBytes(used)} / {formatBytes(r.total_bytes)}
-                          </Text>
-                          {r.expire_at && (
+                          {r.total_bytes > 0 ? (
                             <Text type="secondary">
-                              {t('subExpire')}: {new Date(r.expire_at).toLocaleDateString()}
+                              {formatBytes(used)} / {formatBytes(r.total_bytes)}
                             </Text>
+                          ) : (
+                            <span />
+                          )}
+                          {r.expire_at && (
+                            <Tooltip title={formatDateTime(r.expire_at)}>
+                              <Text type={expireTextType}>
+                                {t('subExpire')}: {formatDate(r.expire_at)}
+                              </Text>
+                            </Tooltip>
                           )}
                         </div>
                       </div>
